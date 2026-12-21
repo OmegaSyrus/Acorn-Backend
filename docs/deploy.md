@@ -21,8 +21,10 @@ The earlier project is staging. Keep its data, credentials and pairings separate
    [web OAuth client](https://console.cloud.google.com/auth/clients) with
    `https://xwwjnwnegrdapqkwkfbf.supabase.co/auth/v1/callback` as the redirect URI.
    Put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the ignored root
-   `.env`. Enable the Google section of `supabase/config.toml` once ready.
-   The web app only shows the Google button when Supabase reports it enabled.
+   `.env`. The Google provider in `supabase/config.toml` uses these two
+   environment variables. The web app only shows the Google button once
+   Supabase reports the provider enabled. Verify a full redirect and sign-in
+   with a test adult before inviting families.
 3. The planned parent site is `https://omegasyrus.github.io/Acorn-Backend/web/`.
    Publish the production web client there before sending sign-in links to users.
    The loopback redirect `http://127.0.0.1:3000/` supports local UI testing.
@@ -31,7 +33,7 @@ The earlier project is staging. Keep its data, credentials and pairings separate
 
    ```sh
    supabase migration list --remote
-   supabase config validate
+   supabase config validate --resolve-env
    supabase config diff --remote
    supabase db push --remote --dry-run
    ```

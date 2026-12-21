@@ -39,8 +39,8 @@ verify_enabled = true
 enable_confirmations = true
 
 [auth.external.google]
-# Enable after setting the web client credentials in the ignored .env.
-enabled = false
+# The CLI resolves both Google credentials from the ignored root .env.
+enabled = true
 client_id = "env(GOOGLE_CLIENT_ID)"
 secret = "env(GOOGLE_CLIENT_SECRET)"
 skip_nonce_check = false
