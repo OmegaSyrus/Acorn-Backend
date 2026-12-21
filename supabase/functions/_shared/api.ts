@@ -343,7 +343,7 @@ async function pairApprove(req: Request, d: Deps): Promise<Response> {
     await tx`insert into devices (id, family_id, game, name, token_hash, app, code, paired_at, removed_at)
       values (${r.dev}, ${p.familyId}, ${r.game}, ${name}, ${hash}, ${r.app}, ${r.app_code}, ${nowTs(d)}, null)
       on conflict (id) do update set family_id = excluded.family_id, game = excluded.game, name = excluded.name,
-        token_hash = excluded.token_hash, app = excluded.app, code = excluded.code, paired_at = excluded.paired_at, removed_at = null`;
+        settings_channel = excluded.settings_channel, token_hash = excluded.token_hash, app = excluded.app, code = excluded.code, paired_at = excluded.paired_at, removed_at = null`;
     await tx`update pair_requests set approved_by = ${p.userId}, approved_at = ${nowTs(d)}, family_id = ${p.familyId},
       device_name = ${name}, token_once = ${token} where id = ${r.id}`;
   });
@@ -391,7 +391,8 @@ async function removeDevice(req: Request, d: Deps, dev: string): Promise<Respons
 async function profilesView(sql: Sql, dev: string, familyId: string): Promise<Row> {
   const rows = await sql`select profile, child_id as child, nickname, picture, guest from device_profiles where dev = ${dev} order by profile`;
   const children = await sql`select id as child, nickname, picture from children where family_id = ${familyId} order by created_at`;
-  return { profiles: [...rows], children: [...children] };
+  const [paired] = await sql`select settings_channel from devices where id = ${dev} and family_id = ${familyId} and removed_at is null`;
+  return { profiles: [...rows], children: [...children], settings_channel: paired?.settings_channel };
 }
 
 /** GET /v1/devices/{dev}/profiles (profile plan C3): a paired tablet reads its

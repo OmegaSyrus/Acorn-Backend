@@ -5,34 +5,54 @@ project_id = "acorn-backend"
 [api]
 enabled = true
 port = 54321
-schemas = ["public"]
+schemas = ["public", "graphql_public"]
 max_rows = 1000
 
 [db]
 port = 54322
-major_version = 15
+major_version = 17
+
+[db.pooler]
+default_pool_size = 15
+max_client_conn = 200
 
 [auth]
 enabled = true
-site_url = "http://127.0.0.1:3000"
-additional_redirect_urls = ["http://127.0.0.1:3000/**"]
+site_url = "https://omegasyrus.github.io/Acorn-Backend/web/"
+additional_redirect_urls = ["https://omegasyrus.github.io/Acorn-Backend/web/", "http://127.0.0.1:3000/"]
 jwt_expiry = 3600
 enable_signup = true
 
 [auth.email]
-enable_signup = true
+enabled = true
 # sign-in by a one-time link: no passwords
-enable_confirmations = false
+enable_confirmations = true
 otp_expiry = 3600
+otp_length = 8
+max_frequency = "1m"
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+[auth.sms]
+enable_confirmations = true
 
 [auth.external.google]
-enabled = true
+# Enable after setting the web client credentials in the ignored .env.
+enabled = false
 client_id = "env(GOOGLE_CLIENT_ID)"
 secret = "env(GOOGLE_CLIENT_SECRET)"
 skip_nonce_check = false
 
 [storage]
 enabled = true
+
+[storage.vector]
+enabled = false
+
+[storage.buckets.family]
+public = false
 file_size_limit = "5MiB"
 
 # Games send a device token, not a Supabase sign-in, so the function checks

@@ -117,11 +117,34 @@ Deno.test("settings: from the manifest, latest change wins", async () => {
     const url = `/children/${bear}/games/acorn-math/settings`;
     const empty = await w.call("GET", url, { auth: dev });
     assertEquals(empty.body, { schema: "family.settings", v: 1, child: bear, game: "acorn-math", rev: 0, fields: {} });
+    const view = await w.call("GET", `/devices/${DEV}/profiles`, { auth: dev });
+    const channel = view.body.settings_channel;
+    assert(/^[a-f0-9-]{36}$/.test(channel));
+    await w.deps.sql.unsafe(`
+      create schema realtime;
+      create table realtime.sent(payload jsonb, event text, topic text, private boolean);
+      create function realtime.send(jsonb, text, text, boolean) returns void language sql as $$
+        insert into realtime.sent values ($1, $2, $3, $4);
+      $$;
+    `);
     const p1 = await w.call("PATCH", url, { auth: parent, body: { fields: { daily_minutes: { value: 30 } } } });
     assertEquals(p1.body.fields.daily_minutes, { value: 30, rev: 1, at: w.clock.ms / 1000, by: "parent" });
     w.clock.ms += 1000;
     const p2 = await w.call("PATCH", url, { auth: dev, body: { fields: { daily_minutes: { value: 45 }, bedtime: { value: "19:30" } } } });
     assertEquals(p2.body.rev, 2);
+    assertEquals([...(await w.deps.sql`select * from realtime.sent`)], [
+      { payload: {}, event: "refresh", topic: `acorn:limits:${channel}`, private: false },
+    ], "only the parent change wakes this paired tablet, without sending any data");
+    const rePaired = await pairedDevice(w, parent, DEV);
+    const newView = await w.call("GET", `/devices/${DEV}/profiles`, { auth: rePaired });
+    assert(newView.body.settings_channel !== channel, "pairing again rotates the topic");
+    await w.call("PATCH", url, { auth: parent, body: { fields: { bedtime: { value: "21:00" } } } });
+    const notices = await w.deps.sql`select topic from realtime.sent`;
+    assertEquals(notices.length, 2, "an update triggers a new notification");
+    assert(notices.some((n) => n.topic === `acorn:limits:${newView.body.settings_channel}`));
+    await w.call("DELETE", `/devices/${DEV}`, { auth: parent });
+    await w.call("PATCH", url, { auth: parent, body: { fields: { bedtime: { value: "20:30" } } } });
+    assertEquals((await w.deps.sql`select topic from realtime.sent`).length, 2, "removed tablets receive no notifications");
     assertEquals(p2.body.fields.daily_minutes.by, `device:${DEV}`, "the tablet's change is the latest");
     assertEquals(p2.body.fields.daily_minutes.value, 45);
     assertEquals((await w.call("PATCH", url, { auth: parent, body: { fields: { level: { value: 3 } } } })).status, 422, "no remote Level");

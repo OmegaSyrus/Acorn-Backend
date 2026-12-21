@@ -1,27 +1,53 @@
-# Deploying
+# Deploying Acorn Arithmetic
 
-Two Supabase projects, both in the Canada region (`ca-central-1`):
-**staging** (free plan while building; it pauses after a week idle) and
-**production** (Pro, $25 a month, once real families use it). The domain is
-Terrence's to-do; until then the API lives at
-`https://<project-ref>.supabase.co/functions/v1/api/v1`.
+The production project is [Acorn Arithmetic](https://supabase.com/dashboard/project/xwwjnwnegrdapqkwkfbf)
+in Oregon (`us-west-2`). The game and parent app use
+`https://xwwjnwnegrdapqkwkfbf.supabase.co/functions/v1/api/v1`.
+The earlier project is staging. Keep its data, credentials and pairings separate.
 
-## One-time setup per project
+## Production setup
 
-1. Create the project in the Supabase dashboard (region Canada).
-2. Auth → Providers: **Email** on (magic link, no passwords); **Google** on
-   with a Google Cloud OAuth client (type "Web application"; its authorised
-   redirect URI is the callback URL Supabase shows on that page).
-3. Auth → URL configuration: the parent web app's address as Site URL.
-4. Link and push the database:
+1. Install the Supabase CLI. The examples use CLI 3.7.0. In this Windows
+   checkout, run the following in PowerShell to find the per-user executable.
 
-   ```sh
-   npx supabase@2 login            # or SUPABASE_ACCESS_TOKEN in the environment
-   npx supabase@2 link --project-ref <ref>
-   npx supabase@2 db push          # runs supabase/migrations/
+   ```powershell
+   $env:Path = "$env:LOCALAPPDATA\Programs\Supabase;" + $env:Path
+   Set-Location F:\Github\Acorn-Backend
+   supabase login
+   supabase link --project-ref xwwjnwnegrdapqkwkfbf
    ```
 
-   The migration also makes the private `family` storage bucket.
+2. Email sign-in uses a link or the code in the email. For Google, create a
+   [web OAuth client](https://console.cloud.google.com/auth/clients) with
+   `https://xwwjnwnegrdapqkwkfbf.supabase.co/auth/v1/callback` as the redirect URI.
+   Put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the ignored root
+   `.env`. Enable the Google section of `supabase/config.toml` once ready.
+   The web app only shows the Google button when Supabase reports it enabled.
+3. The planned parent site is `https://omegasyrus.github.io/Acorn-Backend/web/`.
+   Publish the production web client there before sending sign-in links to users.
+   The loopback redirect `http://127.0.0.1:3000/` supports local UI testing.
+4. From the backend root, inspect the linked project and each proposed change.
+   The CLI uses the existing config, migrations and function. Skip initialization.
+
+   ```sh
+   supabase migration list --remote
+   supabase config validate
+   supabase config diff --remote
+   supabase db push --remote --dry-run
+   ```
+
+   After approval of the migration and settings previews, apply just the approved steps.
+
+   ```sh
+   supabase db push --yes --remote
+   supabase config push --yes
+   ```
+
+   The migrations include the private family bucket, row-level access rules
+   and live updates. The connection check adds one public, read-only test
+   row. Run `node tools/check_connection.mjs --demo` once the API is live.
+   After approval, remove the demo table with a new migration. If the
+   cleanup migration has already run, omit `--demo`.
 5. Set function secrets in the target project's dashboard. Generate unique
    values for `ACORN_PUBLISH_KEY` and `ACORN_CRON_KEY` for this environment.
    Save the same cron key in Database → Vault as `acorn_cron_key` for steps
@@ -33,7 +59,7 @@ Terrence's to-do; until then the API lives at
    Include the path if the site lives in a subdirectory. The API appends
    `/<code>` and the [web app](../web/README.md) reads `#pair/<code>`.
    Check that a fresh QR code opens the correct site with its code filled in.
-6. Deploy with `npx supabase@2 functions deploy api --project-ref <ref>`.
+6. Deploy with `supabase functions deploy api --remote=xwwjnwnegrdapqkwkfbf --yes`.
    The checked-in `supabase/config.toml` configures the function to handle
    authentication itself. Check `<base>/health` before continuing.
 7. Schedule retention daily (SQL editor; needs the `pg_cron` and `pg_net`
@@ -76,7 +102,7 @@ Terrence's to-do; until then the API lives at
 ## Staging today
 
 Staging is project `maphrtpqbqmjfmhgqonq` (region `us-east-2`, not Canada;
-fine for staging, production should be made in `ca-central-1`). Deployed
+separate from the production project in `us-west-2`). Deployed
 2026-11-17: migration `20261117000000` applied, bucket `family`, secrets
 `ACORN_PUBLISH_KEY` and `ACORN_CRON_KEY` set (copies in Vault as
 `acorn_publish_key` and `acorn_cron_key`, Database → Vault), function `api`,
@@ -96,6 +122,20 @@ Run the migration through the Management API instead (HTTPS):
 `{"query": "<the migration SQL>"}` and the access token, then add its row to
 `supabase_migrations.schema_migrations` so a later `db push` skips it.
 `functions deploy api --no-verify-jwt --use-api` needs no Docker.
+
+## Live updates
+
+Only an authenticated adult viewing records subscribes to inserts on
+`public.uploads`. The family filter and row-level policy restrict the rows.
+After a batch arrives the web app requests the current report from the API.
+No live per-answer stream is collected.
+
+A parent changing a time limit triggers an empty Realtime Broadcast on a
+random per-pairing topic. It is a public transport for a refresh hint. No
+profile data or limit travels in it. The tablet rate-limits hints and reads
+the settings again through the device-authenticated API. A new pairing
+rotates the topic. A removed device receives no new hints. Normal sync and
+resume checks still work when WebSockets are unavailable.
 
 ## Checking a deploy
 

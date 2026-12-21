@@ -6,7 +6,7 @@
 import { CONFIG } from "./config.js";
 
 const app = document.getElementById("app");
-const KEY = "acorn.testTablet";
+const KEY = `acorn.testTablet:${CONFIG.supabaseUrl}`;
 const WORLDS = ["lava_caves", "crystal_mines", "bog", "mushroom_forest", "space"];
 
 function esc(v) {

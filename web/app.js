@@ -4,6 +4,7 @@
 // through the game: there are no level or world controls here.
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
 import { CONFIG } from "./config.js";
+import { watchUploads } from "./live.js";
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
   auth: { flowType: "pkce", detectSessionInUrl: true, persistSession: true },
@@ -19,7 +20,7 @@ const LEGACY = {
 export const PICTURES = { ids: [], labels: {} };
 const NAME_MAX = 12; // the game's limit; the server allows 24
 const WHERE = { stone: "Stepping stones", fight: "Fights", duel: "Miniboss duels", boss: "Boss fights" };
-const PENDING_PAIR = "acorn.pendingPair";
+const PENDING_PAIR = `acorn.pendingPair:${CONFIG.supabaseUrl}`;
 
 const app = document.getElementById("app");
 const state = { session: null, family: null, skills: {}, view: "home", child: null, days: 30, msg: null };
@@ -127,7 +128,18 @@ function readHash() {
   }
 }
 
+let stopRecords;
+let googleEnabled = false;
+
 async function start() {
+  // Hide the Google action until the provider is actually configured.
+  fetch(CONFIG.supabaseUrl + "/auth/v1/settings", { headers: { apikey: CONFIG.supabaseKey } })
+    .then((res) => res.ok ? res.json() : null)
+    .then((settings) => {
+      googleEnabled = settings?.external?.google === true;
+      const button = document.getElementById("google");
+      if (button) button.hidden = !googleEnabled;
+    }).catch(() => {});
   if (CONFIG.staging) {
     document.getElementById("banner").innerHTML = `<div class="banner">Test version on the staging server. Data here may be wiped.</div>`;
   }
@@ -148,7 +160,14 @@ async function start() {
   sb.auth.onAuthStateChange((_e, session) => {
     const was = state.session?.user?.id;
     state.session = session;
-    if (session?.user?.id !== was) refresh();
+    if (session?.user?.id !== was) {
+      state.family = null;
+      state.child = null;
+      state.view = "home";
+      render();
+      // Leave the Supabase auth callback before making another auth call.
+      if (session) setTimeout(refresh, 0);
+    }
   });
   const { data } = await sb.auth.getSession();
   state.session = data.session;
@@ -160,9 +179,13 @@ async function refresh() {
     state.family = null;
     return render();
   }
+  const user = state.session.user.id;
   try {
-    state.family = await api("GET", "/family");
+    const family = await api("GET", "/family");
+    if (state.session?.user?.id !== user) return;
+    state.family = family;
   } catch (e) {
+    if (state.session?.user?.id !== user) return;
     if (e.status === 409) state.family = "none";
     else if (e.status === 401) {
       await sb.auth.signOut();
@@ -175,6 +198,8 @@ async function refresh() {
 // ------------------------------------------------------------ views
 
 function render() {
+  stopRecords?.();
+  stopRecords = null;
   const who = document.getElementById("who");
   who.textContent = state.session?.user?.email ?? "";
   document.getElementById("signout").hidden = !state.session;
@@ -195,13 +220,13 @@ function signInView(msg) {
       <h2>Sign in</h2>
       <p class="muted small">For parents and caregivers. Children never sign in: their tablet is added to your family with a code.</p>
       ${pending ? `<div class="msg">Sign in to add the tablet showing <b>${esc(pending)}</b>.</div>` : ""}
-      <p><button id="google">Sign in with Google</button></p>
+      <p><button id="google" ${googleEnabled ? "" : "hidden"}>Sign in with Google</button></p>
       <form id="emailForm" class="row">
         <input id="email" class="grow" type="email" required placeholder="you@example.com" autocomplete="email">
         <button>Email me a sign-in link</button>
       </form>
       <form id="codeForm" class="row" style="margin-top:10px" ${state.sentTo ? "" : "hidden"}>
-        <input id="otp" class="grow" inputmode="numeric" placeholder="6-digit code from the email" autocomplete="one-time-code">
+        <input id="otp" class="grow" inputmode="numeric" placeholder="Code from the email" autocomplete="one-time-code">
         <button>Sign in with the code</button>
       </form>
       ${msg}
@@ -551,6 +576,7 @@ async function recordsView(msg) {
   app.innerHTML = `${childNav(c, "records")}
     <div class="card">
       <div class="tabs">${RANGES.map(([d, l]) => `<button class="${d === state.days ? "" : "ghost"}" data-days="${d}">${l}</button>`).join("")}</div>
+      <p id="live" class="muted small" role="status">Connecting to live updates…</p>
       <div id="rec"><p class="muted">Loading…</p></div>
     </div>${msg}`;
   wireNav();
@@ -559,15 +585,30 @@ async function recordsView(msg) {
     render();
   }));
   const box = document.getElementById("rec");
+  const live = document.getElementById("live");
+  let request = 0;
+  const refreshRecords = () => {
+    const id = ++request;
+    return loadRecords(c, box, () => box.isConnected && request === id);
+  };
+  stopRecords = watchUploads(sb, state.family.family, CONFIG.game, refreshRecords, (connected) => {
+    live.textContent = connected ? "Live · Updates when a tablet syncs" : "Live updates paused. Reload for the latest records.";
+  });
+  await refreshRecords();
+}
+
+async function loadRecords(c, box, current) {
   let rep, rec;
+  const days = state.days;
   try {
-    rep = await api("GET", `/children/${c.child}/report?days=${state.days}`);
-    rec = await api("GET", `/children/${c.child}/games/${CONFIG.game}/records?days=${state.days}&limit=200`).catch(() => ({ lines: [] }));
+    rep = await api("GET", `/children/${c.child}/report?days=${days}`);
+    if (!current()) return;
+    rec = await api("GET", `/children/${c.child}/games/${CONFIG.game}/records?days=${days}&limit=200`).catch(() => ({ lines: [] }));
   } catch (e) {
-    box.innerHTML = `<div class="msg err">${esc(e.message)}</div>`;
+    if (current()) box.innerHTML = `<div class="msg err">${esc(e.message)}</div>`;
     return;
   }
-  if (state.view !== "records" || state.child !== c.child) return;
+  if (!current()) return;
   const played = rep.games.filter((g) => g.answers || g.minutes || g.progress);
   if (!played.length) {
     box.innerHTML = `<p class="muted">Nothing yet in this time. Records show up after ${esc(c.nickname)} plays on a tablet in your family, with their player picked on the tablet.</p>`;
