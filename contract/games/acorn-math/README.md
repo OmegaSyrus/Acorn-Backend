@@ -61,7 +61,7 @@ device's snapshot for that child and merges them with `SaveData.merge`:
 | `gem_counts` | per device, the highest `earned` and the highest `spent` |
 | `gems` | sum of earned minus sum of spent |
 | `currencies` | per currency, the highest (no spending yet) |
-| `hero`, `dice`, `difficulty` | from the newest snapshot (`saved_at`) |
+| `hero`, `dice`, `weapon`, `staff_charge`, `difficulty` | from the newest snapshot (`saved_at`) |
 | `ellwynn_intro_seen` | true if any is true |
 | `taught` | per cue id, true if any is true |
 | `book` | per monster id, the union of the Levels (like `marks`) |

@@ -24,6 +24,8 @@
     "owned": {"type": "array", "items": {"type": "string"}},
     "hero": {"type": "string"},
     "dice": {"type": "string"},
+    "weapon": {"type": "string", "description": "Equipped shop weapon. Older saves default to basic_shield."},
+    "staff_charge": {"type": "integer", "minimum": 0, "maximum": 2, "description": "Magic Staff hits saved toward the next heal."},
     "difficulty": {"type": "integer"},
     "run": {"type": ["object", "null"], "description": "The level in progress. Stays on its device: never merged."},
     "parent_open": {"type": "array", "items": {"type": "string"}, "deprecated": true, "description": "Worlds a grown-up opened on the tablet. Phase 1 removes the switches; kept so old saves still read."},
