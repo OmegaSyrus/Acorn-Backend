@@ -3,8 +3,8 @@
  "v": 1,
  "game": "acorn-math",
  "title": "Acorn Mathematics",
- "app": "0.28.0",
- "code": 47,
+ "app": "0.75.0",
+ "code": 96,
  "cv": 2,
  "settings": [
   {
@@ -13,17 +13,19 @@
    "min": 0,
    "max": 240,
    "default": 0,
-   "label": "Daily play limit (minutes)",
-   "help": "0 means no limit. When the time is up the game finishes the current level, then says goodbye until tomorrow.",
-   "since_code": 50
+   "label": "Minutes a day",
+   "help": "Play stops gently after this many minutes each day. 0 means no limit.",
+   "since_code": 55,
+   "scope": "child_game"
   },
   {
    "key": "bedtime",
    "type": "time",
    "default": null,
-   "label": "No play after",
-   "help": "Empty means no bedtime. Uses the tablet's clock.",
-   "since_code": 50
+   "label": "Bedtime",
+   "help": "No play from this time until the morning. Empty means none.",
+   "since_code": 55,
+   "scope": "child_game"
   }
  ],
  "skills": [

@@ -22,15 +22,20 @@ Terrence's to-do; until then the API lives at
    ```
 
    The migration also makes the private `family` storage bucket.
-5. Function secrets (SUPABASE_URL, SUPABASE_DB_URL and the keys are set by
-   Supabase itself):
+5. Set function secrets in the target project's dashboard. Generate unique
+   values for `ACORN_PUBLISH_KEY` and `ACORN_CRON_KEY` for this environment.
+   Save the same cron key in Database → Vault as `acorn_cron_key` for steps
+   7 and 8. Keep the publisher key in the game's secure build environment.
+   Supabase supplies the project URL, database URL and service keys.
 
-   ```sh
-   npx supabase@2 secrets set ACORN_PUBLISH_KEY=<random> ACORN_CRON_KEY=<random> \
-     ACORN_PAIR_URL=https://<parent app>/pair
-   ```
-
-6. Deploy the function: `npx supabase@2 functions deploy api --no-verify-jwt`.
+   Set `ACORN_APP_URL` to the parent app root and `ACORN_PAIR_URL` to
+   that root with `#pair` appended, e.g. `https://parents.example.org/#pair`.
+   Include the path if the site lives in a subdirectory. The API appends
+   `/<code>` and the [web app](../web/README.md) reads `#pair/<code>`.
+   Check that a fresh QR code opens the correct site with its code filled in.
+6. Deploy with `npx supabase@2 functions deploy api --project-ref <ref>`.
+   The checked-in `supabase/config.toml` configures the function to handle
+   authentication itself. Check `<base>/health` before continuing.
 7. Schedule retention daily (SQL editor; needs the `pg_cron` and `pg_net`
    extensions from Database → Extensions):
 
