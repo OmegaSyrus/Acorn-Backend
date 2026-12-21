@@ -2,8 +2,7 @@
 
 Plain HTML and JavaScript, no build step (parent app plan v2, thread 5).
 
-- `index.html` + `app.js`: sign in (Google, or an emailed link or 6-digit
-  code), make the family, add and edit children, add a tablet with its
+- `index.html` + `app.js`: sign in (Google, or an emailed link or the code in that email), make the family, add and edit children, add a tablet with its
   pairing code (or the QR link `#pair/<code>`), rename or remove tablets,
   each child's report (time played, right and slow sums, levels and worlds
   done, sessions, latest answers; one section per game), a printable
@@ -12,8 +11,7 @@ Plain HTML and JavaScript, no build step (parent app plan v2, thread 5).
   weekly email switch with a preview and a "send it to me now", download
   everything, delete the family.
   Parents never move a child through the game: no level or world controls.
-- `tablet.html` + `tablet.js`: a test tablet that stands in for the game's
-  Family screen until the sync add-on exists: shows a pairing code and QR,
+- `tablet.html` + `tablet.js`: the staging tablet simulator shows a pairing code and QR,
   links a player to each child, sends made-up play lines.
 - `pictures/<game>/`: each game's profile pictures as `<id>.png`, plus
   `pictures.json` (ids and names) used until that game has published a

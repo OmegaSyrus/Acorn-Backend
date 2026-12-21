@@ -28,7 +28,7 @@ function save() {
     localStorage.setItem(KEY, JSON.stringify(st));
   } catch { /* fine */ }
 }
-save();
+if (CONFIG.staging) save();
 let pairing = null;
 let note = "";
 
@@ -214,4 +214,8 @@ async function play(child) {
   render();
 }
 
-render();
+if (CONFIG.staging) {
+  render();
+} else {
+  app.innerHTML = '<div class="card">The simulator is available on staging only. <a href="./">Return to Acorn Grown-ups</a></div>';
+}

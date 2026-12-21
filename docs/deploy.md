@@ -46,10 +46,10 @@ The earlier project is staging. Keep its data, credentials and pairings separate
    ```
 
    The migrations include the private family bucket, row-level access rules
-   and live updates. The connection check adds one public, read-only test
-   row. Run `node tools/check_connection.mjs --demo` once the API is live.
-   After approval, remove the demo table with a new migration. If the
-   cleanup migration has already run, omit `--demo`.
+   and live updates. The final setup migration removes the one-row
+   connection test and installs the build 96 game manifest. After deployment,
+   use `node tools/check_connection.mjs` to check sign-in provider settings,
+   the Google callback, API health, tablet controls and anonymous access.
 5. Set function secrets in the target project's dashboard. Generate unique
    values for `ACORN_PUBLISH_KEY` and `ACORN_CRON_KEY` for this environment.
    Save the same cron key in Database → Vault as `acorn_cron_key` for steps

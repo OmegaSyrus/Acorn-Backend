@@ -2,7 +2,7 @@
   "name": "Acorn Grown-ups",
   "short_name": "Grown-ups",
   "description": "See how your children are doing in Acorn games, and add their tablets.",
-  "start_url": "./index.html",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",

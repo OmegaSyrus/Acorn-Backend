@@ -8,7 +8,8 @@
 -- row-level security policies at the end: an adult sees only their family.
 -- Ids follow contract/README.md and are never reused.
 
-create extension if not exists pgcrypto;
+-- Use core PostgreSQL UUIDs so migrations also work with a restricted search_path.
+-- The first 12 hexadecimal digits of a v4 UUID precede its version and variant.
 
 -- ---------------------------------------------------------------- tables
 
@@ -30,7 +31,7 @@ create table public.adults (
 create index adults_family on public.adults (family_id);
 
 create table public.children (
-  id           text primary key default ('c_' || encode(gen_random_bytes(6), 'hex')) check (id ~ '^c_[0-9a-f]{12}$'),
+  id           text primary key default ('c_' || left(replace(pg_catalog.gen_random_uuid()::text, '-', ''), 12)) check (id ~ '^c_[0-9a-f]{12}$'),
   family_id    uuid not null references public.families (id) on delete cascade,
   nickname     text not null check (char_length(nickname) between 1 and 24),
   birth_year   int check (birth_year between 2000 and 2100),

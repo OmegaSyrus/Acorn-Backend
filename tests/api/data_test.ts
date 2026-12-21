@@ -103,17 +103,17 @@ Deno.test("settings: from the manifest, latest change wins", async () => {
     const { parent, dev, bear } = await family(w);
     const manifest = {
       ...sample("manifest.json"),
-      code: 43,
+      code: 97,
       settings: [
         { key: "daily_minutes", type: "int", min: 0, max: 120, default: 0, label: "Daily time limit", since_code: 43 },
         { key: "bedtime", type: "time", default: null, label: "Bedtime", since_code: 43 },
         { key: "volume", type: "int", min: 0, max: 10, default: 8, label: "Volume", since_code: 43, scope: "device" },
       ],
     };
-    assertEquals((await w.call("PUT", "/games/acorn-math/manifests/43", { body: manifest })).status, 401, "publisher key needed");
-    assertEquals((await w.call("PUT", "/games/acorn-math/manifests/43", { auth: `Publisher ${PUBLISH_KEY}`, body: { ...manifest, skills: ["nope"] } })).status, 400);
-    assertEquals((await w.call("PUT", "/games/acorn-math/manifests/43", { auth: `Publisher ${PUBLISH_KEY}`, body: manifest })).status, 201);
-    assertEquals((await w.call("GET", "/games/acorn-math/manifests/latest")).body.code, 43);
+    assertEquals((await w.call("PUT", "/games/acorn-math/manifests/97", { body: manifest })).status, 401, "publisher key needed");
+    assertEquals((await w.call("PUT", "/games/acorn-math/manifests/97", { auth: `Publisher ${PUBLISH_KEY}`, body: { ...manifest, skills: ["nope"] } })).status, 400);
+    assertEquals((await w.call("PUT", "/games/acorn-math/manifests/97", { auth: `Publisher ${PUBLISH_KEY}`, body: manifest })).status, 201);
+    assertEquals((await w.call("GET", "/games/acorn-math/manifests/latest")).body.code, 97);
     const url = `/children/${bear}/games/acorn-math/settings`;
     const empty = await w.call("GET", url, { auth: dev });
     assertEquals(empty.body, { schema: "family.settings", v: 1, child: bear, game: "acorn-math", rev: 0, fields: {} });

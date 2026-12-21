@@ -4,6 +4,7 @@
 // through the game: there are no level or world controls here.
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
 import { CONFIG } from "./config.js";
+import { discoverProviders, forgetEmail, signIn } from "./auth.js";
 import { watchUploads } from "./live.js";
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
@@ -55,7 +56,7 @@ function picturePicker(name, sel) {
 async function loadPictures() {
   let m = null;
   try {
-    const r = await fetch(`${CONFIG.api}/games/${CONFIG.game}/manifests/latest`);
+    const r = await fetch(`${CONFIG.api}/games/${CONFIG.game}/manifests/latest`, { signal: AbortSignal.timeout(6000) });
     if (r.ok) m = await r.json();
   } catch { /* offline: use the local list */ }
   if (!Array.isArray(m?.pictures) || !m.pictures.length) {
@@ -92,8 +93,40 @@ function load(key) {
   }
 }
 function flash(text, err = false) {
-  state.msg = { text, err };
-  render();
+  let notice = document.getElementById("notice");
+  if (!notice) {
+    notice = document.createElement("div");
+    notice.id = "notice";
+    app.prepend(notice);
+  }
+  notice.className = err ? "msg err" : "msg";
+  notice.setAttribute("role", err ? "alert" : "status");
+  notice.textContent = text;
+  notice.scrollIntoView({ block: "nearest" });
+}
+
+// Keep the form and its values in place when a request fails.
+async function submitForm(form, task) {
+  if (form.hasAttribute("aria-busy")) return;
+  const button = form.querySelector('button:not([type="button"])');
+  const label = button.textContent;
+  form.setAttribute("aria-busy", "true");
+  button.disabled = true;
+  button.textContent = "Saving…";
+  form.querySelector(".form-error")?.remove();
+  try {
+    await task();
+  } catch (error) {
+    const note = document.createElement("div");
+    note.className = "form-error";
+    note.setAttribute("role", "alert");
+    note.textContent = error.message;
+    form.append(note);
+  } finally {
+    form.removeAttribute("aria-busy");
+    button.textContent = label;
+    button.disabled = false;
+  }
 }
 
 class ApiErr extends Error {
@@ -107,13 +140,17 @@ class ApiErr extends Error {
 async function api(method, path, body) {
   const { data } = await sb.auth.getSession();
   const token = data.session?.access_token;
+  if (!token) throw new ApiErr(401, { detail: "Please sign in again." });
   const r = await fetch(CONFIG.api + path, {
     method,
     headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-  });
+    signal: AbortSignal.timeout(20000),
+  }).catch(() => { throw new Error("Couldn’t connect. Check your internet connection and try again."); });
   const text = await r.text();
-  const out = text ? JSON.parse(text) : null;
+  let out = null;
+  try { out = text ? JSON.parse(text) : null; }
+  catch { throw new Error("The server returned an unexpected response. Please try again."); }
   if (!r.ok) throw new ApiErr(r.status, out);
   return out;
 }
@@ -129,17 +166,9 @@ function readHash() {
 }
 
 let stopRecords;
-let googleEnabled = false;
 
 async function start() {
-  // Hide the Google action until the provider is actually configured.
-  fetch(CONFIG.supabaseUrl + "/auth/v1/settings", { headers: { apikey: CONFIG.supabaseKey } })
-    .then((res) => res.ok ? res.json() : null)
-    .then((settings) => {
-      googleEnabled = settings?.external?.google === true;
-      const button = document.getElementById("google");
-      if (button) button.hidden = !googleEnabled;
-    }).catch(() => {});
+  void discoverProviders(CONFIG);
   if (CONFIG.staging) {
     document.getElementById("banner").innerHTML = `<div class="banner">Test version on the staging server. Data here may be wiped.</div>`;
   }
@@ -156,20 +185,24 @@ async function start() {
   fetch("../contract/skills.json").then((r) => r.ok ? r.json() : null).then((j) => {
     for (const s of j?.skills ?? []) state.skills[s.id] = s.label;
   }).catch(() => {});
-  await loadPictures();
+  const picturesLoaded = loadPictures();
   sb.auth.onAuthStateChange((_e, session) => {
     const was = state.session?.user?.id;
     state.session = session;
     if (session?.user?.id !== was) {
+      if (session) forgetEmail();
+      state.msg = null;
       state.family = null;
       state.child = null;
       state.view = "home";
       render();
       // Leave the Supabase auth callback before making another auth call.
-      if (session) setTimeout(refresh, 0);
+      if (session) picturesLoaded.then(() => setTimeout(refresh, 0));
     }
   });
   const { data } = await sb.auth.getSession();
+  if (data.session) await picturesLoaded;
+  if (data.session && state.session?.user?.id === data.session.user.id) return;
   state.session = data.session;
   await refresh();
 }
@@ -203,53 +236,19 @@ function render() {
   const who = document.getElementById("who");
   who.textContent = state.session?.user?.email ?? "";
   document.getElementById("signout").hidden = !state.session;
-  const msg = state.msg ? `<div class="msg ${state.msg.err ? "err" : ""}">${esc(state.msg.text)}</div>` : "";
-  if (!state.session) return signInView(msg);
-  if (state.family === null) return (app.innerHTML = `<p class="muted">Loading…</p>${msg}`);
+  const msg = state.msg ? `<div id="notice" role="status" class="msg ${state.msg.err ? "err" : ""}">${esc(state.msg.text)}</div>` : "";
+  document.body.classList.toggle("signed-out", !state.session);
+  if (!state.session) return signIn(app, sb, load(PENDING_PAIR));
+  if (state.family === null) {
+    app.innerHTML = state.msg?.err ? `<div class="card">${msg}<button id="retry">Try again</button></div>` : '<p class="muted" role="status">Loading your family…</p>';
+    if (state.msg?.err) document.getElementById("retry").onclick = () => { state.msg = null; refresh(); };
+    return;
+  }
   if (state.family === "none") return consentView(msg);
   if (state.view === "records" && state.child) return recordsView(msg);
   if (state.view === "print" && state.child) return printView(msg);
   if (state.view === "controls" && state.child) return controlsView(msg);
   return homeView(msg);
-}
-
-function signInView(msg) {
-  const pending = load(PENDING_PAIR);
-  app.innerHTML = `
-    <div class="card">
-      <h2>Sign in</h2>
-      <p class="muted small">For parents and caregivers. Children never sign in: their tablet is added to your family with a code.</p>
-      ${pending ? `<div class="msg">Sign in to add the tablet showing <b>${esc(pending)}</b>.</div>` : ""}
-      <p><button id="google" ${googleEnabled ? "" : "hidden"}>Sign in with Google</button></p>
-      <form id="emailForm" class="row">
-        <input id="email" class="grow" type="email" required placeholder="you@example.com" autocomplete="email">
-        <button>Email me a sign-in link</button>
-      </form>
-      <form id="codeForm" class="row" style="margin-top:10px" ${state.sentTo ? "" : "hidden"}>
-        <input id="otp" class="grow" inputmode="numeric" placeholder="Code from the email" autocomplete="one-time-code">
-        <button>Sign in with the code</button>
-      </form>
-      ${msg}
-    </div>`;
-  document.getElementById("google").onclick = async () => {
-    const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin + location.pathname } });
-    if (error) flash(error.message, true);
-  };
-  document.getElementById("emailForm").onsubmit = async (ev) => {
-    ev.preventDefault();
-    const email = document.getElementById("email").value.trim();
-    const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
-    if (error) return flash(error.message, true);
-    state.sentTo = email;
-    flash(`Sent. Open the link in the email on this device, or type the code from it below.`);
-  };
-  document.getElementById("codeForm").onsubmit = async (ev) => {
-    ev.preventDefault();
-    const token = document.getElementById("otp").value.replace(/\s/g, "");
-    const { error } = await sb.auth.verifyOtp({ email: state.sentTo, token, type: "email" });
-    if (error) return flash(error.message, true);
-    state.msg = null;
-  };
 }
 
 function consentView(msg) {
@@ -259,10 +258,10 @@ function consentView(msg) {
       <p>Acorn Mathematics keeps your children's play records so you can see how they are doing. Here is what we keep:</p>
       <ul>
         <li>Each child's nickname, a picture, and a birth year if you add one. No real names are needed.</li>
-        <li>What they answered in the game, how long they took, and where they played.</li>
+        <li>Their answers, time spent and the levels they played.</li>
         <li>Which tablets you added and what they are called.</li>
       </ul>
-      <p>Records are deleted 24 months after a child last plays. You can download everything or delete it all at any time from this page.</p>
+      <p>The family owner can download the records or delete the family from Account and data. Your tablet sends play records and backups only after you turn on sharing.</p>
       <label class="row"><input type="checkbox" id="agree"> <span>I am this child's parent or guardian and I agree.</span></label>
       <p><button id="make" disabled>Make my family</button></p>
       ${msg}
@@ -272,11 +271,14 @@ function consentView(msg) {
   agree.onchange = () => (make.disabled = !agree.checked);
   make.onclick = async () => {
     make.disabled = true;
+    agree.disabled = true;
     try {
       state.family = await api("POST", "/family", { consent_version: CONFIG.consentVersion, consent_method: "web_checkbox" });
       state.msg = null;
       render();
     } catch (e) {
+      make.disabled = false;
+      agree.disabled = false;
       flash(e.message, true);
     }
   };
@@ -288,33 +290,36 @@ function homeView(msg) {
   const pending = load(PENDING_PAIR) ?? "";
   const childName = Object.fromEntries(f.children.map((c) => [c.child, c.nickname]));
   app.innerHTML = `
+    <h2 class="family-title">Your family</h2>
+    <p class="family-sub">${plural(f.children.length, "child", "children")} · ${plural(f.devices.length, "tablet")} linked</p>
     ${msg}
     <div class="card">
       <h2>Children</h2>
       <div class="list">
         ${f.children.length ? f.children.map((c) => `
           <div class="item" data-child="${esc(c.child)}">
-            <div class="pic">${pic(c.picture)}</div>
+            <div class="child-info"><div class="pic">${pic(c.picture)}</div>
             <div class="grow">
               <b>${esc(c.nickname)}</b>${c.birth_year ? ` <span class="muted small">born ${esc(c.birth_year)}</span>` : ""}<br>
-              <span class="muted small">Last played: ${when(c.last_play_at)}</span>
+              <span class="muted small">${c.last_play_at ? "Last played " + when(c.last_play_at) : "No play recorded yet"}</span>
             </div>
-            <button data-act="records">Report</button>
-            <button class="ghost" data-act="print">Print record</button>
+            ${canEdit ? `<button class="ghost" data-act="edit">Edit</button>` : ""}</div>
+            <div class="profile-actions"><button data-act="records">Report</button>
+            <button class="ghost" data-act="print">Print</button>
             <button class="ghost" data-act="controls">Controls</button>
-            ${canEdit ? `<button class="ghost" data-act="edit">Edit</button>` : ""}
-            ${f.role === "owner" ? `<button class="danger" data-act="delete">Remove</button>` : ""}
-          </div>`).join("") : `<p class="muted">No children yet. Add one below, then add their tablet.</p>`}
+            </div>
+          </div>`).join("") : `<p class="muted">${canEdit ? "Choose a nickname and a character to get started." : "Your family hasn’t added any children yet."}</p>`}
       </div>
       ${canEdit ? `
-      <form id="addChild" style="margin-top:12px">
-        <div class="row">
-          <input id="nick" class="grow" required maxlength="${NAME_MAX}" placeholder="Nickname (up to ${NAME_MAX} letters)">
-          <input id="year" type="number" min="2000" max="2100" placeholder="Birth year (optional)" style="width:190px">
+      <details ${f.children.length ? "" : "open"}><summary>Add a child</summary>
+      <form id="addChild">
+        <div class="form-fields">
+          <label class="field-label">Nickname<input id="nick" required maxlength="${NAME_MAX}" pattern=".*\\S.*" title="Enter a nickname" placeholder="Up to ${NAME_MAX} characters" autocomplete="off"></label>
+          <label class="field-label">Birth year (optional)<input id="year" type="number" min="2000" max="${new Date().getFullYear()}" inputmode="numeric"></label>
         </div>
         ${picturePicker("picture", "")}
         <button>Add child</button>
-      </form>` : ""}
+      </form></details>` : ""}
     </div>
 
     <div class="card">
@@ -322,23 +327,24 @@ function homeView(msg) {
       <div class="list">
         ${f.devices.length ? f.devices.map((d) => `
           <div class="item" data-dev="${esc(d.dev)}">
-            <div class="pic">📱</div>
+            <div class="device-info"><div class="pic" aria-hidden="true"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="2" width="16" height="20" rx="3"/><path d="M10 18h4"/></svg></div>
             <div class="grow">
-              <b>${esc(d.name)}</b> <span class="muted small">${esc(d.game)}${d.app ? ` ${esc(d.app)}` : ""}</span><br>
+              <b>${esc(d.name)}</b> <span class="muted small">${d.game === CONFIG.game ? "Acorn Math" : esc(d.game)}${d.app ? ` ${esc(d.app)}` : ""}</span><br>
               <span class="muted small">Added ${when(d.paired_at)} · last seen ${when(d.last_seen_at)}</span><br>
               <span class="small">${(d.profiles ?? []).filter((p) => !p.guest).map((p) => `${esc(p.nickname || "profile")} → ${esc(childName[p.child] ?? "not linked")}`).join(" · ") || `<span class="muted">No players linked yet: pick who is who on the tablet.</span>`}</span>
-            </div>
-            ${canEdit ? `<button class="ghost" data-act="rename">Rename</button><button class="danger" data-act="remove">Remove</button>` : ""}
+            </div></div>
+            ${canEdit ? `<div class="profile-actions"><button class="ghost" data-act="rename">Rename</button><button class="danger" data-act="remove">Remove</button></div>` : ""}
           </div>`).join("") : `<p class="muted">No tablets yet.</p>`}
       </div>
       ${canEdit ? `
-      <h2 style="margin-top:14px">Add a tablet</h2>
-      <p class="muted small">On the tablet, open Grown-ups, then Family, to see a code. Type it here, or scan the tablet's QR code with this phone.</p>
-      <form id="pair" class="row">
-        <input id="code" required placeholder="Code, like K7Q-42M" value="${esc(pending)}" style="width:190px;text-transform:uppercase">
-        <input id="devname" class="grow" maxlength="40" placeholder="Name, like Kitchen tablet">
-        <button>Add tablet</button>
-      </form>` : ""}
+      <details id="pairing" ${pending || !f.devices.length ? "open" : ""}>
+      <summary>Link a tablet</summary>
+      <p class="muted small">On the tablet, open <b>Grown-ups → Family → Show a pairing code</b>. Enter the code here or scan the QR code with your phone.</p>
+      <form id="pair">
+        <label class="field-label">Pairing code<input id="code" required maxlength="12" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="K7Q-42M" value="${esc(pending)}"></label>
+        <label class="field-label">Tablet name (optional)<input id="devname" maxlength="40" placeholder="Kitchen tablet"></label>
+        <button>Link tablet</button>
+      </form></details>` : ""}
     </div>
 
     <div class="card">
@@ -346,14 +352,14 @@ function homeView(msg) {
       <div id="weekly"><p class="muted">Loading…</p></div>
     </div>
 
-    <div class="card">
-      <h2>Your data</h2>
-      <p class="muted small">You are the family's ${esc(f.role)}. Records are kept 24 months after a child last plays.</p>
+    <details class="card"><summary>Account and data</summary>
+      <p>Signed in as ${esc(state.session.user.email)}</p>
+      <p class="muted small">You are the family's ${esc(f.role)}. Download a copy of your records here. Only the owner can delete the family.</p>
       <div class="row">
         <button class="ghost" id="export">Download everything (JSON)</button>
         ${f.role === "owner" ? `<button class="danger" id="wipe">Delete the whole family</button>` : ""}
       </div>
-    </div>`;
+    </details>`;
 
   app.querySelectorAll("[data-child]").forEach((el) => {
     const id = el.dataset.child;
@@ -367,16 +373,6 @@ function homeView(msg) {
         return render();
       }
       if (act === "edit") return editChild(el, c);
-      if (act === "delete") {
-        if (!confirm(`Remove ${c.nickname} and all their play records? This cannot be undone.`)) return;
-        try {
-          await api("DELETE", `/children/${id}`);
-          state.msg = { text: `${c.nickname} was removed.` };
-          await refresh();
-        } catch (e) {
-          flash(e.message, true);
-        }
-      }
     }));
   });
   app.querySelectorAll("[data-dev]").forEach((el) => {
@@ -403,32 +399,34 @@ function homeView(msg) {
   if (add) add.onsubmit = async (ev) => {
     ev.preventDefault();
     const year = document.getElementById("year").value;
-    try {
+    return submitForm(add, async () => {
       await api("POST", "/family/children", {
         nickname: document.getElementById("nick").value.trim(),
         picture: add.querySelector("input[name=picture]:checked")?.value ?? PICTURES.ids[0] ?? "fox",
         ...(year ? { birth_year: Number(year) } : {}),
       });
-      state.msg = null;
+      state.msg = { text: "Child added. Link their tablet or select their name on an existing tablet." };
       await refresh();
-    } catch (e) {
-      flash(e.message, true);
-    }
+    });
   };
   const pair = document.getElementById("pair");
+  if (pair && pending) pair.scrollIntoView({ block: "center" });
   if (pair) pair.onsubmit = async (ev) => {
     ev.preventDefault();
-    try {
+    return submitForm(pair, async () => {
+      const code = pair.querySelector("#code").value.toUpperCase().replace(/[- ]/g, "");
+      if (!/^[A-Z0-9]{6}$/.test(code)) throw new Error("Enter the six letters and numbers shown on the tablet.");
       const r = await api("POST", "/devices/pair/approve", {
-        code: document.getElementById("code").value,
+        code,
         device_name: document.getElementById("devname").value.trim() || "Tablet",
+      }).catch((error) => {
+        if (error.status === 404) throw new Error("That code expired or wasn’t found. Show a new code on the tablet and try again.");
+        throw error;
       });
       store(PENDING_PAIR, null);
       state.msg = { text: `${r.name} is now in your family. On the tablet, pick which player is which child.` };
       await refresh();
-    } catch (e) {
-      flash(e.status === 404 ? "That code was not found or ran out. Show a new code on the tablet and try again." : e.message, true);
-    }
+    });
   };
   document.getElementById("export").onclick = async () => {
     try {
@@ -461,17 +459,27 @@ function editChild(el, c) {
   el.innerHTML = `
     <form class="grow">
       <div class="row">
-        <input name="nick" class="grow" required maxlength="${NAME_MAX}" value="${esc(c.nickname)}">
-        <input name="year" type="number" min="2000" max="2100" placeholder="Birth year" value="${esc(c.birth_year ?? "")}" style="width:140px">
+        <input name="nick" aria-label="Nickname" class="grow" required maxlength="${NAME_MAX}" value="${esc(c.nickname)}">
+        <input name="year" aria-label="Birth year (optional)" type="number" min="2000" max="${new Date().getFullYear()}" placeholder="Birth year" value="${esc(c.birth_year ?? "")}" style="width:140px">
       </div>
       ${picturePicker("picture", c.picture)}
-      <div class="row"><button>Save</button><button type="button" class="ghost" data-cancel>Cancel</button></div>
+      <div class="row"><button>Save</button><button type="button" class="ghost" data-cancel>Cancel</button>
+        ${state.family.role === "owner" ? '<button type="button" class="danger" data-delete>Remove child</button>' : ""}</div>
     </form>`;
   const form = el.querySelector("form");
+  form.elements.nick.focus();
   form.querySelector("[data-cancel]").onclick = () => render();
+  form.querySelector("[data-delete]")?.addEventListener("click", async () => {
+    if (!confirm(`Remove ${c.nickname} and all their play records? This cannot be undone.`)) return;
+    await submitForm(form, async () => {
+      await api("DELETE", `/children/${c.child}`);
+      state.msg = { text: `${c.nickname} was removed.` };
+      await refresh();
+    });
+  });
   form.onsubmit = async (ev) => {
     ev.preventDefault();
-    try {
+    return submitForm(form, async () => {
       await api("PATCH", `/children/${c.child}`, {
         nickname: form.nick.value.trim(),
         picture: form.querySelector("input[name=picture]:checked")?.value ?? c.picture,
@@ -479,9 +487,7 @@ function editChild(el, c) {
       });
       state.msg = null;
       await refresh();
-    } catch (e) {
-      flash(e.message, true);
-    }
+    });
   };
 }
 
@@ -507,9 +513,9 @@ function plural(n, one, many = one + "s") {
 function childNav(c, active) {
   const tabs = [["records", "Report"], ["print", "Printable record"], ["controls", "Controls"]];
   return `
-    <p><button class="ghost noprint" id="back">← Back</button></p>
-    <div class="row noprint" style="margin-bottom:10px"><div class="pic">${pic(c.picture)}</div><h2 class="grow" style="margin:0">${esc(c.nickname)}</h2></div>
-    <div class="tabs noprint">${tabs.map(([v, l]) => `<button class="${v === active ? "" : "ghost"}" data-view="${v}">${l}</button>`).join("")}</div>`;
+    <p class="noprint"><button class="ghost controls-back" id="back">← Your family</button></p>
+    <div class="row noprint" style="margin-bottom:10px"><div class="pic">${pic(c.picture)}</div><h2 class="grow child-title" style="margin:0">${esc(c.nickname)}</h2></div>
+    <div class="tabs noprint">${tabs.map(([v, l]) => `<button class="${v === active ? "" : "ghost"}" aria-pressed="${v === active}" data-view="${v}">${l}</button>`).join("")}</div>`;
 }
 function wireNav() {
   document.getElementById("back").onclick = () => {
@@ -575,7 +581,7 @@ async function recordsView(msg) {
   if (!c) return;
   app.innerHTML = `${childNav(c, "records")}
     <div class="card">
-      <div class="tabs">${RANGES.map(([d, l]) => `<button class="${d === state.days ? "" : "ghost"}" data-days="${d}">${l}</button>`).join("")}</div>
+      <div class="tabs">${RANGES.map(([d, l]) => `<button class="${d === state.days ? "" : "ghost"}" aria-pressed="${d === state.days}" data-days="${d}">${l}</button>`).join("")}</div>
       <p id="live" class="muted small" role="status">Connecting to live updates…</p>
       <div id="rec"><p class="muted">Loading…</p></div>
     </div>${msg}`;
@@ -592,6 +598,7 @@ async function recordsView(msg) {
     return loadRecords(c, box, () => box.isConnected && request === id);
   };
   stopRecords = watchUploads(sb, state.family.family, CONFIG.game, refreshRecords, (connected) => {
+    live.dataset.online = String(connected);
     live.textContent = connected ? "Live · Updates when a tablet syncs" : "Live updates paused. Reload for the latest records.";
   });
   await refreshRecords();
@@ -746,7 +753,7 @@ async function controlsView(msg) {
       let input;
       if (s.type === "bool") input = `<input type="checkbox" id="${esc(id)}" ${cur ? "checked" : ""} ${dis}>`;
       else if (s.type === "int") input = `<input type="number" id="${esc(id)}" value="${esc(cur)}" min="${esc(s.min ?? "")}" max="${esc(s.max ?? "")}" style="width:110px" ${dis}>`;
-      else if (s.type === "time") input = `<input type="time" id="${esc(id)}" value="${esc(cur ?? "")}" ${dis}> <span class="muted small">empty = none</span>`;
+      else if (s.type === "time") input = `<input type="time" id="${esc(id)}" value="${esc(cur ?? "")}" ${dis}>`;
       else input = `<select id="${esc(id)}" ${dis}>${(s.options ?? []).map((o) => `<option ${o === cur ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
       const old = oldest !== null && s.since_code > oldest ? `<br><span class="muted small">A tablet has an older version of the game: update it to use this.</span>` : "";
       return `<div class="item"><div class="grow"><label for="${esc(id)}"><b>${esc(s.label)}</b></label>${s.help ? `<br><span class="muted small">${esc(s.help)}</span>` : ""}${old}</div>${input}</div>`;
@@ -754,7 +761,7 @@ async function controlsView(msg) {
     parts.push(`<div class="card" data-game="${esc(game)}">
       <h2>${esc(m?.title ?? game)}</h2>
       ${specs.length ? `<form class="list">${specs.map(field).join("")}
-        ${canEdit ? `<div class="item"><button>Save</button><span class="muted small" data-saved></span></div>` : ""}</form>`
+        ${canEdit ? `<div class="item"><button>Save</button><span class="muted small" role="status" data-saved></span></div>` : ""}</form>`
         : `<p class="muted">This version of the game has no grown-up controls yet. Time limits arrive with the tablet update that links it to your family.</p>`}
       <p class="muted small">Levels and worlds are never changed from here: ${esc(c.nickname)} moves through the game by playing.</p>
     </div>`);
@@ -770,12 +777,12 @@ async function controlsView(msg) {
       const el = document.getElementById(`set_${game}_${s.key}`);
       fields[s.key] = { value: s.type === "bool" ? el.checked : s.type === "int" ? Number(el.value) : s.type === "time" ? (el.value || null) : el.value };
     }
-    try {
+    form.querySelector("[data-saved]").textContent = "";
+    return submitForm(form, async () => {
       await api("PATCH", `/children/${c.child}/games/${encodeURIComponent(game)}/settings`, { fields });
-      form.querySelector("[data-saved]").textContent = "Saved. The tablet picks it up next time it connects.";
-    } catch (e) {
-      flash(e.message, true);
-    }
+      form.querySelector("[data-saved]").textContent = "Saved. Offline tablets update when they reconnect.";
+      form.oninput = () => { form.querySelector("[data-saved]").textContent = "Unsaved changes"; };
+    });
   }));
 }
 
@@ -796,19 +803,24 @@ async function emailCard() {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (!me.tz && tz) api("PATCH", "/family/me", { tz }).catch(() => {});
   box.innerHTML = `
-    <label class="row"><input type="checkbox" id="wk" ${me.weekly_email ? "checked" : ""}>
+    <label class="row"><input type="checkbox" id="wk" ${me.weekly_email && me.mail_on ? "checked" : ""} ${me.mail_on ? "" : "disabled"}>
       <span>Email me a short report each week${me.email ? ` at <b>${esc(me.email)}</b>` : ""}</span></label>
-    ${me.mail_on ? "" : `<p class="muted small">Sending is not switched on for this server yet. You can still see this week's email.</p>`}
+    ${me.mail_on ? "" : `<p class="muted small">Weekly delivery is unavailable. You can preview this week’s report below.</p>`}
     <div class="row" style="margin-top:8px">
       <button class="ghost" id="wkpv">See this week's email</button>
       ${me.mail_on ? `<button class="ghost" id="wktest">Send it to me now</button>` : ""}
     </div>
     <div id="wkout"></div>`;
   document.getElementById("wk").onchange = async (ev) => {
+    const checkbox = ev.target;
+    checkbox.disabled = true;
     try {
-      await api("PATCH", "/family/me", { weekly_email: ev.target.checked });
+      await api("PATCH", "/family/me", { weekly_email: checkbox.checked });
     } catch (e) {
+      checkbox.checked = !checkbox.checked;
       flash(e.message, true);
+    } finally {
+      checkbox.disabled = false;
     }
   };
   document.getElementById("wkpv").onclick = async () => {
