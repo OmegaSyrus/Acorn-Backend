@@ -1,4 +1,4 @@
-# Acorn Mathematics in the contract
+# Acorn Math: Arithmetic in the contract
 
 - Game id: `acorn-math` (permanent).
 - Save: `acorn.save` version 2, `save.v2.schema.json`. One file per profile,
@@ -17,8 +17,8 @@
   The server accepts any id of `[a-z0-9_]{1,32}`, so a new look needs no
   backend change, only its PNG in `web/pictures/acorn-math/`.
 - Manifest: built from content by `logic/core/manifest.gd`
-  (`samples/manifest.json` is its output for 0.28.0, code 47, with
-  `picture_labels` added by hand until `manifest.gd` emits them).
+  with `samples/manifest.json` as a contract fixture. The launcher reads **Acorn Math**.
+  Pairing with **Acorn Grown-ups** and restoring progress are independent of purchases.
 
 ## Grown-up controls (time limits)
 
@@ -29,7 +29,7 @@ tablet), with `since_code` the first build that has the sync add-on:
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `daily_minutes` | `int`, 0 to 240 | `0` | Minutes of play a day on all tablets together; `0` is no limit. When time is up the game lets the current level finish, then says goodbye until tomorrow (the tablet's local midnight). |
-| `bedtime` | `time` `HH:MM` or `null` | `null` | No new play after this time on the tablet's clock, until 06:00. |
+| `bedtime` | `time` `HH:MM` or `null` | `null` | No new play after this time on the tablet's clock, until 05:00. |
 
 The parent app draws them from the manifest; the game reads them with
 `GET .../settings` and applies the newest value. Nothing here unlocks a world

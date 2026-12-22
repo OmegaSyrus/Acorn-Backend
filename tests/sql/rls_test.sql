@@ -68,6 +68,12 @@ update children set nickname = 'Viewer' where id = 'c_aaaaaaaaaaaa';
 reset role;
 select pg_temp.expect((select nickname from children where id = 'c_aaaaaaaaaaaa') = 'Bear', 'viewer cannot rename');
 
+select pg_temp.expect(not has_schema_privilege('authenticated','acorn_private','usage'), 'no direct parent grant access');
+select pg_temp.expect(not has_schema_privilege('anon','acorn_private','usage'), 'no anonymous grant access');
+select pg_temp.expect(not has_table_privilege('authenticated','acorn_private.art_packs','select,insert,update,delete'), 'packs require the API');
+select pg_temp.expect(not has_table_privilege('authenticated','acorn_private.goal_access','select,insert,update,delete'), 'goal access requires the API');
+select pg_temp.expect(not has_table_privilege('anon','acorn_private.previous_links','select'), 'previous family links are private');
+
 -- anon
 set local role anon;
 do $$ begin

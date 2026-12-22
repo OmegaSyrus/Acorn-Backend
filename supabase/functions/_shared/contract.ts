@@ -87,9 +87,10 @@ export const SCHEMAS = {
    "fights": {
     "enum": [
      "step_before",
-     "own"
+     "own",
+     "level"
     ],
-    "description": "The game's Debug fight switch while this line was written: monster fights asked the step before's math, or the level's own. Optional."
+    "description": "The game's Debug fight switch while this line was written: monster fights asked the step before's math, the current ramp stage's, or the level's own. Optional."
    },
    "where": {
     "enum": [
@@ -482,9 +483,9 @@ export const SCHEMAS = {
   }
  }
 } as const;
-export const SKILLS: string[] = ["count.to6","numeral.match.to6","add.within6","add.within10","add.within20","sub.within6","sub.within10","sub.within20","missing_addend.within10","missing_addend.within20","missing_subtrahend.within10","add3.within20","addsub3.within20","add.within40"];
+export const SKILLS: string[] = ["count.to6","numeral.match.to6","add.within6","add.within10","add.within20","sub.within6","sub.within10","sub.within20","missing_addend.within10","missing_addend.within20","missing_subtrahend.within10","add3.within20","addsub3.within20","add.within40","multiply.within24","missing_factor.within24","divide.within24"];
 // Used for a game's names and levels until its first manifest is published.
-export const FALLBACK_MANIFESTS: Record<string, Record<string, unknown>> = {"acorn-math":{"title":"Acorn Mathematics","labels":{"lava_caves":"Lava Caves","crystal_mines":"Crystal Mines","bog":"The Bog","mushroom_forest":"Mushroom Forest","space":"Space"},"levels":[{"id":1,"world":"lava_caves","num":1},{"id":12,"world":"lava_caves","num":2},{"id":13,"world":"lava_caves","num":3},{"id":14,"world":"lava_caves","num":4},{"id":15,"world":"lava_caves","num":5},{"id":16,"world":"lava_caves","num":6},{"id":21,"world":"crystal_mines","num":1},{"id":22,"world":"crystal_mines","num":2},{"id":23,"world":"crystal_mines","num":3},{"id":24,"world":"crystal_mines","num":4},{"id":25,"world":"crystal_mines","num":5},{"id":26,"world":"crystal_mines","num":6},{"id":31,"world":"bog","num":1},{"id":32,"world":"bog","num":2},{"id":33,"world":"bog","num":3},{"id":34,"world":"bog","num":4},{"id":35,"world":"bog","num":5},{"id":36,"world":"bog","num":6},{"id":41,"world":"mushroom_forest","num":1},{"id":42,"world":"mushroom_forest","num":2},{"id":43,"world":"mushroom_forest","num":3},{"id":44,"world":"mushroom_forest","num":4},{"id":45,"world":"mushroom_forest","num":5},{"id":46,"world":"mushroom_forest","num":6},{"id":51,"world":"space","num":1},{"id":52,"world":"space","num":2},{"id":53,"world":"space","num":3},{"id":54,"world":"space","num":4},{"id":55,"world":"space","num":5},{"id":56,"world":"space","num":6}]}};
+export const FALLBACK_MANIFESTS: Record<string, Record<string, unknown>> = {"acorn-math":{"title":"Acorn Math: Arithmetic","labels":{"lava_caves":"Lava Caves","crystal_mines":"Crystal Mines","bog":"The Bog","mushroom_forest":"Mushroom Forest","space":"Space"},"levels":[{"id":1,"world":"lava_caves","num":1},{"id":12,"world":"lava_caves","num":2},{"id":13,"world":"lava_caves","num":3},{"id":14,"world":"lava_caves","num":4},{"id":15,"world":"lava_caves","num":5},{"id":16,"world":"lava_caves","num":6},{"id":21,"world":"crystal_mines","num":1},{"id":22,"world":"crystal_mines","num":2},{"id":23,"world":"crystal_mines","num":3},{"id":24,"world":"crystal_mines","num":4},{"id":25,"world":"crystal_mines","num":5},{"id":26,"world":"crystal_mines","num":6},{"id":31,"world":"bog","num":1},{"id":32,"world":"bog","num":2},{"id":33,"world":"bog","num":3},{"id":34,"world":"bog","num":4},{"id":35,"world":"bog","num":5},{"id":36,"world":"bog","num":6},{"id":41,"world":"mushroom_forest","num":1},{"id":42,"world":"mushroom_forest","num":2},{"id":43,"world":"mushroom_forest","num":3},{"id":44,"world":"mushroom_forest","num":4},{"id":45,"world":"mushroom_forest","num":5},{"id":46,"world":"mushroom_forest","num":6},{"id":51,"world":"space","num":1},{"id":52,"world":"space","num":2},{"id":53,"world":"space","num":3},{"id":54,"world":"space","num":4},{"id":55,"world":"space","num":5},{"id":56,"world":"space","num":6}]}};
 export const SKILL_LABELS: Record<string, string> = {
  "count.to6": "Count the dots on one die",
  "numeral.match.to6": "Match a number to a die face",
@@ -499,5 +500,8 @@ export const SKILL_LABELS: Record<string, string> = {
  "missing_subtrahend.within10": "Find what was taken away: 6 - ? = 2",
  "add3.within20": "Add three or more numbers, total up to 20",
  "addsub3.within20": "Add and take away with three or more numbers",
- "add.within40": "Add onto a bigger number, total up to 40"
+ "add.within40": "Add onto a bigger number, total up to 40",
+ "multiply.within24": "Multiply equal groups, product up to 24",
+ "missing_factor.within24": "Find a missing factor, product up to 24",
+ "divide.within24": "Divide equally, total up to 24"
 };

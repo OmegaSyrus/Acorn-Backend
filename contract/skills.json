@@ -16,6 +16,9 @@
     {"id": "missing_subtrahend.within10", "label": "Find what was taken away: 6 - ? = 2", "since": "acorn-math"},
     {"id": "add3.within20", "label": "Add three or more numbers, total up to 20", "since": "acorn-math"},
     {"id": "addsub3.within20", "label": "Add and take away with three or more numbers", "since": "acorn-math"},
-    {"id": "add.within40", "label": "Add onto a bigger number, total up to 40", "since": "acorn-math"}
+    {"id": "add.within40", "label": "Add onto a bigger number, total up to 40", "since": "acorn-math"},
+    {"id": "multiply.within24", "label": "Multiply equal groups, product up to 24", "since": "acorn-math"},
+    {"id": "missing_factor.within24", "label": "Find a missing factor, product up to 24", "since": "acorn-math"},
+    {"id": "divide.within24", "label": "Divide equally, total up to 24", "since": "acorn-math"}
   ]
 }

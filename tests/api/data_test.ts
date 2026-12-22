@@ -37,12 +37,12 @@ Deno.test("events: gzip batches, duplicates, bad lines, play time", async () => 
     const { dev, bear, wren } = await family(w);
     // the contract's own sample log is accepted as it stands
     const sampleText = sampleLines().map((l) => JSON.stringify(l)).join("\n");
-    const s = await w.call("PUT", `/events/acorn-math/${DEV}/10430-10435`, { auth: dev, raw: await gzip(sampleText), headers: { "content-encoding": "gzip" } });
+    const s = await w.call("PUT", `/events/acorn-math/${DEV}/10430-10438`, { auth: dev, raw: await gzip(sampleText), headers: { "content-encoding": "gzip" } });
     assertEquals(s.status, 201, JSON.stringify(s.body));
-    assertEquals(s.body.lines, 6);
+    assertEquals(s.body.lines, 9);
     assertEquals(s.body.children, [bear]);
-    const again = await w.call("PUT", `/events/acorn-math/${DEV}/10430-10435`, { auth: dev, raw: await gzip(sampleText), headers: { "content-encoding": "gzip" } });
-    assertEquals(again.body, { stored: false, duplicate: true, lines: 6 }, "sent twice is harmless");
+    const again = await w.call("PUT", `/events/acorn-math/${DEV}/10430-10438`, { auth: dev, raw: await gzip(sampleText), headers: { "content-encoding": "gzip" } });
+    assertEquals(again.body, { stored: false, duplicate: true, lines: 9 }, "sent twice is harmless");
     // plain text works too, and is stored compressed
     const two = await w.call("PUT", `/events/acorn-math/${DEV}/1-2`, { auth: dev, raw: new TextEncoder().encode(lines(1, [P1, P2])) });
     assertEquals(two.status, 201);

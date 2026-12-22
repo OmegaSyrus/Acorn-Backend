@@ -4,6 +4,8 @@
 import { ApiError, body, CORS, errorResponse, json, need } from "./http.ts";
 import type { Deps, Sql } from "./deps.ts";
 import { schemaErrors } from "./schema.ts";
+import { dailyGoal, gameTitle } from "./goals.ts";
+import { downloadPack, managePack, propose } from "./packs.ts";
 import { FALLBACK_MANIFESTS, SCHEMAS, SKILL_LABELS } from "./contract.ts";
 import { type ChildReport, gameReport, safeTz, weeklyEmail } from "./report.ts";
 
@@ -133,12 +135,17 @@ async function device(req: Request, d: Deps): Promise<Device> {
 }
 
 /** A parent of the child's family, or a device of it. */
-async function childAccess(req: Request, d: Deps, childId: string): Promise<{ by: string; familyId: string; device?: Device; parent?: Parent }> {
+async function childAccess(req: Request, d: Deps, childId: string, game?: string): Promise<{ by: string; familyId: string; device?: Device; parent?: Parent }> {
   need(CHILD.test(childId), "bad child id");
   const [c] = await d.sql`select family_id from children where id = ${childId}`;
   if (authHeader(req, "Device")) {
     const dev = await device(req, d);
     if (!c || c.family_id !== dev.familyId) throw new ApiError("not_found", "no such child in this family");
+    if (game !== undefined) {
+      need(dev.game === game, "this device was paired for another game", "forbidden");
+      const [linked] = await d.sql`select 1 from device_profiles where dev = ${dev.id} and child_id = ${childId} and not guest`;
+      need(linked, "link a player to this child first", "forbidden");
+    }
     return { by: `device:${dev.id}`, familyId: dev.familyId, device: dev };
   }
   const p = await familyParent(req, d);
@@ -164,16 +171,20 @@ async function createFamily(req: Request, d: Deps): Promise<Response> {
 }
 
 async function familyView(d: Deps, familyId: string, role: string): Promise<Row> {
-  const [f] = await d.sql`select id, created_at, region from families where id = ${familyId}`;
+  const [f] = await d.sql`select id, created_at, region, tz from families where id = ${familyId}`;
   const adults = await d.sql`select user_id, role, created_at from adults where family_id = ${familyId} order by created_at`;
   const children = await d.sql`select id as child, nickname, birth_year, picture, created_at, last_play_at
     from children where family_id = ${familyId} order by created_at`;
-  const devices = await d.sql`select id as dev, game, name, app, code, paired_at, last_seen_at
+  const devices = await d.sql`select id as dev, game, name, app, code, paired_at, last_seen_at,
+    (select m.body->>'title' from manifests m where m.game = devices.game order by m.code desc limit 1) as title
     from devices where family_id = ${familyId} and removed_at is null order by paired_at`;
   const profiles = await d.sql`select p.dev, p.profile, p.child_id as child, p.nickname, p.picture, p.guest
     from device_profiles p join devices v on v.id = p.dev where v.family_id = ${familyId} and v.removed_at is null`;
-  for (const dv of devices) dv.profiles = profiles.filter((p: Row) => p.dev === dv.dev).map(({ dev: _d, ...r }: Row) => r);
-  return { family: f.id, region: f.region, created_at: f.created_at, role, adults: [...adults], children: [...children], devices: [...devices] };
+  for (const dv of devices) {
+    dv.title = gameTitle(dv.game, dv.title);
+    dv.profiles = profiles.filter((p: Row) => p.dev === dv.dev).map(({ dev: _d, ...r }: Row) => r);
+  }
+  return { family: f.id, tz: f.tz, region: f.region, created_at: f.created_at, role, adults: [...adults], children: [...children], devices: [...devices] };
 }
 
 async function getFamily(req: Request, d: Deps): Promise<Response> {
@@ -230,7 +241,8 @@ async function deleteChild(req: Request, d: Deps, childId: string): Promise<Resp
 
 async function purgeChild(d: Deps, childId: string): Promise<void> {
   const snaps = await d.sql`select path from snapshots where child_id = ${childId}`;
-  const profiles = (await d.sql`select dev, profile from device_profiles where child_id = ${childId}`)
+  const profiles = (await d.sql`select dev, profile from device_profiles where child_id = ${childId}
+    union select dev, profile from acorn_private.previous_links where child_id = ${childId}`)
     .map((r: Row) => `${r.dev}/${r.profile}`);
   const batches = await d.sql`select u.game, u.dev, u.first_seq, u.last_seq, u.path,
       (select count(*) from upload_children o where (o.game, o.dev, o.first_seq, o.last_seq) = (u.game, u.dev, u.first_seq, u.last_seq)
@@ -283,7 +295,12 @@ async function exportFamily(req: Request, d: Deps): Promise<Response> {
     const lines = new TextDecoder().decode(await gunzip(raw, MAX_EVENTS_TEXT)).split("\n").filter((l) => l.trim());
     events.push({ game: u.game, dev: u.dev, first_seq: Number(u.first_seq), last_seq: Number(u.last_seq), lines: lines.map((l) => JSON.parse(l)) });
   }
-  return json({ schema: "family.export", v: 1, exported_at: secs(d), ...view, settings: [...settings], consents: [...consents], snapshots, events });
+  const art = p.role === "owner" ? await d.sql`select s.child_id as child, s.game, s.dev, s.active,
+    case when s.pending_until > ${nowTs(d)} then s.pending end as pending
+    from acorn_private.art_packs s join children c on c.id = s.child_id where c.family_id = ${p.familyId}
+    and (s.active is not null or s.pending_until > ${nowTs(d)})` : [];
+  return privateJson({ schema: "family.export", v: 1, exported_at: secs(d), ...view,
+    settings: [...settings], consents: [...consents], snapshots, events, art_packs: [...art] });
 }
 
 async function deleteFamily(req: Request, d: Deps): Promise<Response> {
@@ -331,23 +348,31 @@ async function pairApprove(req: Request, d: Deps): Promise<Response> {
   need(typeof b.code === "string", "code: the code the tablet shows");
   const name = typeof b.device_name === "string" && b.device_name.trim() ? b.device_name.trim().slice(0, 40) : "Tablet";
   const code = normalizeCode(b.code);
-  const [r] = await d.sql`select * from pair_requests where code = ${code} and expires_at > ${nowTs(d)} and approved_at is null`;
-  if (!r) throw new ApiError("not_found", "no such code, or it ran out: show a new one on the tablet");
-  const [existing] = await d.sql`select family_id, removed_at from devices where id = ${r.dev}`;
-  if (existing && existing.family_id !== p.familyId && !existing.removed_at) {
-    throw new ApiError("conflict", "this tablet belongs to another family; remove it there first");
-  }
   const token = "dt_" + hex(32);
   const hash = await sha256(token);
-  await d.sql.begin(async (tx) => {
+  const r = await d.sql.begin(async (tx) => {
+    const [r] = await tx`select * from pair_requests where code = ${code} and expires_at > ${nowTs(d)}
+      and approved_at is null for update`;
+    if (!r) throw new ApiError("not_found", "show a new code on the tablet");
+    await tx`select pg_advisory_xact_lock(hashtext(${r.dev}))`;
+    const [existing] = await tx`select family_id, game, removed_at from devices where id = ${r.dev} for update`;
+    if (existing && existing.game !== r.game) throw new ApiError("conflict", "each game needs its own installation ID");
+    if (existing && existing.family_id !== p.familyId) {
+      if (!existing.removed_at) throw new ApiError("conflict", "remove this tablet from its other family first");
+      await tx`insert into acorn_private.previous_links (dev, game, profile, child_id)
+        select dev, ${r.game}, profile, child_id from device_profiles
+        where dev = ${r.dev} and child_id is not null on conflict do nothing`;
+      await tx`delete from device_profiles where dev = ${r.dev}`;
+    }
     await tx`insert into devices (id, family_id, game, name, token_hash, app, code, paired_at, removed_at)
       values (${r.dev}, ${p.familyId}, ${r.game}, ${name}, ${hash}, ${r.app}, ${r.app_code}, ${nowTs(d)}, null)
       on conflict (id) do update set family_id = excluded.family_id, game = excluded.game, name = excluded.name,
         settings_channel = excluded.settings_channel, token_hash = excluded.token_hash, app = excluded.app, code = excluded.code, paired_at = excluded.paired_at, removed_at = null`;
     await tx`update pair_requests set approved_by = ${p.userId}, approved_at = ${nowTs(d)}, family_id = ${p.familyId},
       device_name = ${name}, token_once = ${token} where id = ${r.id}`;
+    return r;
   });
-  return json({ ok: true, dev: r.dev, name, game: r.game });
+  return json({ ok: true, dev: r.dev, name, game: r.game, title: gameTitle(r.game, (await latestManifest(d, r.game))?.title) });
 }
 
 async function pairPoll(_req: Request, d: Deps, url: URL): Promise<Response> {
@@ -355,17 +380,20 @@ async function pairPoll(_req: Request, d: Deps, url: URL): Promise<Response> {
   need(/^pr_[0-9a-f]{32}$/.test(id), "pair_id");
   const [r] = await d.sql`select * from pair_requests where id = ${id}`;
   if (!r) throw new ApiError("not_found", "no such pairing; start again");
+  if (r.expires_at.getTime() <= d.now()) {
+    await d.sql`delete from pair_requests where id = ${id}`;
+    return json({ state: "expired" });
+  }
   if (!r.approved_at) {
-    if (new Date(r.expires_at).getTime() < d.now()) {
-      await d.sql`delete from pair_requests where id = ${id}`;
-      return json({ state: "expired" });
-    }
     return json({ state: "waiting", expires_in: Math.max(0, Math.round((new Date(r.expires_at).getTime() - d.now()) / 1000)) });
   }
   // approved: hand the token over once, then forget it
-  await d.sql`delete from pair_requests where id = ${id}`;
+  const [claimed] = await d.sql`delete from pair_requests p using devices d
+    where p.id = ${id} and d.id = p.dev and d.family_id = p.family_id and d.removed_at is null
+    and d.token_hash = ${await sha256(r.token_once)} returning p.id`;
+  if (!claimed) throw new ApiError("not_found", "pairing no longer active");
   const children = await d.sql`select id as child, nickname, picture from children where family_id = ${r.family_id} order by created_at`;
-  return json({ state: "approved", device_token: r.token_once, family: r.family_id, dev: r.dev, name: r.device_name, children: [...children] });
+  return privateJson({ state: "approved", device_token: r.token_once, family: r.family_id, dev: r.dev, name: r.device_name, children: [...children] });
 }
 
 async function patchDevice(req: Request, d: Deps, dev: string): Promise<Response> {
@@ -389,7 +417,9 @@ async function removeDevice(req: Request, d: Deps, dev: string): Promise<Respons
 
 /** The device's profile map plus the family's children, for GET and PUT. */
 async function profilesView(sql: Sql, dev: string, familyId: string): Promise<Row> {
-  const rows = await sql`select profile, child_id as child, nickname, picture, guest from device_profiles where dev = ${dev} order by profile`;
+  const rows = await sql`select p.profile, p.child_id as child, p.nickname, p.picture, p.guest
+    from device_profiles p join devices v on v.id = p.dev where p.dev = ${dev}
+    and v.family_id = ${familyId} and v.removed_at is null order by p.profile`;
   const children = await sql`select id as child, nickname, picture from children where family_id = ${familyId} order by created_at`;
   const [paired] = await sql`select settings_channel from devices where id = ${dev} and family_id = ${familyId} and removed_at is null`;
   return { profiles: [...rows], children: [...children], settings_channel: paired?.settings_channel };
@@ -424,6 +454,9 @@ async function putProfiles(req: Request, d: Deps, dev: string): Promise<Response
   const out = await d.sql.begin(async (tx) => {
     // one writer per family at a time, so two tablets can't pass the limit together
     await tx`select id from families where id = ${me.familyId} for update`;
+    const [active] = await tx`select id from devices where id = ${dev} and family_id = ${me.familyId}
+      and removed_at is null and token_hash = ${await sha256(authHeader(req, "Device")!)} for share`;
+    if (!active) throw new ApiError("gone", "pairing changed");
     const kids = new Set((await tx`select id from children where family_id = ${me.familyId}`).map((r: Row) => r.id));
     const mapped = new Map((await tx`select profile, child_id from device_profiles where dev = ${dev}`).map((r: Row) => [r.profile, r.child_id]));
     for (const p of b.profiles) {
@@ -463,7 +496,8 @@ async function putEvents(req: Request, d: Deps, game: string, dev: string, first
   const raw = new Uint8Array(await req.arrayBuffer());
   const zipped = (req.headers.get("content-encoding") ?? "").includes("gzip");
   if (raw.length > (zipped ? MAX_EVENTS_GZIP : MAX_EVENTS_TEXT)) throw new ApiError("too_large", "batch too big: send fewer lines");
-  const [dup] = await d.sql`select lines from uploads where game = ${game} and dev = ${dev} and first_seq = ${first} and last_seq = ${last}`;
+  const [dup] = await d.sql`select family_id, lines from uploads where game = ${game} and dev = ${dev} and first_seq = ${first} and last_seq = ${last}`;
+  if (dup && dup.family_id !== me.familyId) throw new ApiError("conflict", "use a fresh installation ID or sequence range");
   if (dup) return json({ stored: false, duplicate: true, lines: dup.lines });
   const text = new TextDecoder().decode(zipped ? await gunzip(raw, MAX_EVENTS_TEXT) : raw);
   const lines = text.split("\n").filter((l) => l.trim());
@@ -483,13 +517,15 @@ async function putEvents(req: Request, d: Deps, game: string, dev: string, first
       if (errs.length) throw new ApiError("bad_request", `line ${i + 1}: ${errs.slice(0, 3).join("; ")}`);
     }
     if ("seq" in e) need(Number.isInteger(e.seq) && e.seq >= first && e.seq <= last, `line ${i + 1}: seq outside ${first}-${last}`);
+    if ("game" in e) need(e.game === game, `line ${i + 1}: game does not match the path`);
     if ("dev" in e) need(e.dev === dev, `line ${i + 1}: dev is not ${dev}`);
     if (typeof e.profile === "string") profiles.add(e.profile);
   }
   const path = `events/${me.familyId}/${game}/${dev}/${first}-${last}.jsonl.gz`;
   await d.blobs.put(path, zipped ? raw : await gzip(raw), "application/gzip");
   const mapped = profiles.size
-    ? await d.sql`select profile, child_id from device_profiles where dev = ${dev} and profile in ${d.sql([...profiles])}`
+    ? await d.sql`select p.profile, p.child_id from device_profiles p join devices v on v.id = p.dev
+        where v.family_id = ${me.familyId} and v.removed_at is null and p.dev = ${dev} and p.profile in ${d.sql([...profiles])}`
     : [];
   const children = [...new Set(mapped.filter((m: Row) => m.child_id).map((m: Row) => m.child_id as string))];
   const unmapped = [...profiles].filter((p) => !mapped.some((m: Row) => m.profile === p));
@@ -511,18 +547,14 @@ const MAX_RECORD_DAYS = 400;
 const MAX_RECORD_LINES = 5000;
 
 /**
- * A parent reads one child's play log lines for one game: every line from a
- * profile that is mapped to the child now (so lines sent before the mapping
- * count too), newest first. Guest lines never reach the server.
- */
-/**
  * One child's play log lines for one game, from batches received since
  * `since`: every line from a profile mapped to the child now (so lines sent
  * before the mapping count too), newest first. Guest lines never reach the server.
  */
 async function childLines(d: Deps, familyId: string, childId: string, game: string, since: Date, limit: number): Promise<{ lines: Row[]; truncated: boolean }> {
   const mine = await d.sql`select p.dev, p.profile from device_profiles p join devices v on v.id = p.dev
-    where p.child_id = ${childId} and v.family_id = ${familyId}`;
+    where p.child_id = ${childId} and v.family_id = ${familyId} and v.game = ${game} and not p.guest
+    union select dev, profile from acorn_private.previous_links where child_id = ${childId} and game = ${game}`;
   const keys = new Set(mine.map((r: Row) => `${r.dev}/${r.profile}`));
   const devs = [...new Set(mine.map((r: Row) => r.dev as string))];
   const uploads = devs.length
@@ -580,6 +612,7 @@ const MAX_REPORT_LINES = 20000;
 async function childGames(d: Deps, familyId: string, childId: string): Promise<string[]> {
   const rows = await d.sql`select distinct v.game from device_profiles p join devices v on v.id = p.dev
       where p.child_id = ${childId} and v.family_id = ${familyId}
+    union select game from acorn_private.previous_links where child_id = ${childId}
     union select distinct game from snapshots where child_id = ${childId} order by 1`;
   return rows.map((r: Row) => r.game as string);
 }
@@ -608,7 +641,7 @@ export async function childReport(d: Deps, familyId: string, childId: string, fr
     const { lines, truncated } = await childLines(d, familyId, childId, game, new Date(from * 1000), MAX_REPORT_LINES);
     const inside = lines.filter((l) => typeof l.t === "number" && l.t >= from && l.t < to);
     const r = gameReport(game, inside, await snapshotBodies(d, childId, game), await latestManifest(d, game), SKILL_LABELS);
-    games.push({ ...r, truncated });
+    games.push({ ...r, title: gameTitle(game, r.title), truncated });
   }
   return { child: c.id, nickname: c.nickname, birth_year: c.birth_year, picture: c.picture, from, to, games };
 }
@@ -631,6 +664,96 @@ async function getReport(req: Request, d: Deps, url: URL, childId: string): Prom
     from = now - days * 86400;
   }
   return json(await childReport(d, a.familyId, childId, from, to));
+}
+
+// Parent-only approval. Agents have a separate credential and no parameters
+// that can select another child, family, game or date range.
+function privateJson(value: unknown, status = 200) {
+  const response = json(value, status);
+  response.headers.set("cache-control", "no-store");
+  return response;
+}
+
+async function linkedGames(d: Deps, familyId: string, child: string) {
+  const rows = await d.sql`select distinct v.game from devices v
+    join device_profiles p on p.dev = v.id join children c on c.id = p.child_id and c.family_id = v.family_id
+    where v.family_id = ${familyId} and c.id = ${child} and v.removed_at is null and not p.guest order by 1`;
+  return rows.map((r) => r.game as string);
+}
+
+async function goalForGame(d: Deps, family: string, child: string, game: string) {
+  const [f] = await d.sql`select tz from families where id = ${family}`;
+  const [row] = await d.sql`select s.path, s.received_at, array_agg(p.profile) as profiles from snapshots s
+    join devices v on v.id = s.dev and v.game = s.game and v.family_id = ${family} and v.removed_at is null
+    join device_profiles p on p.dev = v.id and p.child_id = s.child_id and not p.guest
+    where s.child_id = ${child} and s.game = ${game}
+    group by s.child_id, s.game, s.dev order by s.saved_at desc, s.received_at desc limit 1`;
+  const raw = row && await d.blobs.get(row.path);
+  const saved = raw ? JSON.parse(new TextDecoder().decode(raw)) : null;
+  const snapshot = saved && row.profiles.includes(saved.profile) ? saved : null;
+  const log = await childLines(d, family, child, game, new Date(d.now() - 7 * 86400_000), 2000);
+  const manifest = await latestManifest(d, game);
+  return dailyGoal({
+    game, now: secs(d), tz: f?.tz, snapshot, synced: snapshot ? Math.floor(row.received_at.getTime() / 1000) : null,
+    manifest, fields: (await settingsDoc(d.sql, child, game)).fields, ...log,
+  });
+}
+
+async function goalPreview(req: Request, d: Deps, child: string) {
+  const p = await familyParent(req, d);
+  const [c] = await d.sql`select id from children where id = ${child} and family_id = ${p.familyId}`;
+  if (!c) throw new ApiError("not_found", "no such child in this family");
+  const games = [];
+  for (const game of await linkedGames(d, p.familyId, child)) {
+    const [grant] = await d.sql`select expires_at from acorn_private.goal_access
+      where child_id = ${child} and game = ${game} and expires_at > ${nowTs(d)}`;
+    // Keep revocation available even during a storage outage.
+    const preview = await goalForGame(d, p.familyId, child, game).catch(() => null);
+    games.push({ game, title: preview?.product, preview, expires_at: p.role === "owner" ? grant?.expires_at ?? null : null });
+  }
+  return privateJson({ games });
+}
+
+async function goalAccess(req: Request, d: Deps, child: string, game: string) {
+  const p = await familyParent(req, d, ["owner"]);
+  need(CHILD.test(child) && GAME.test(game), "bad child or game");
+  if (req.method === "DELETE") {
+    await d.sql`delete from acorn_private.goal_access g using children c
+      where c.id = ${child} and c.family_id = ${p.familyId} and g.child_id = c.id and g.game = ${game}`;
+    return privateJson({ revoked: true });
+  }
+  need((await body(req)).approve === true, "explicit approval required");
+  const token = "ag_" + hex(32);
+  const expires = new Date(d.now() + 7 * 86400_000);
+  const hash = await sha256(token);
+  await d.sql.begin(async (tx) => {
+    const linked = await tx`select p.dev from device_profiles p
+      join devices v on v.id = p.dev join children c on c.id = p.child_id and c.family_id = v.family_id
+      join adults a on a.family_id = c.family_id
+      where c.id = ${child} and v.game = ${game} and v.family_id = ${p.familyId} and not p.guest and v.removed_at is null
+      and a.user_id = ${p.userId} and a.role = 'owner' for share`;
+    if (!linked.length) throw new ApiError("not_found", "link the child's player to this game first");
+    await tx`insert into acorn_private.goal_access (child_id,game,owner_id,token_hash,issued_at,expires_at)
+      values (${child},${game},${p.userId},${hash},${nowTs(d)},${expires})
+      on conflict (child_id,game) do update set token_hash = excluded.token_hash, owner_id = excluded.owner_id,
+      issued_at = excluded.issued_at, expires_at = excluded.expires_at`;
+  });
+  return privateJson({ token, expires_at: expires }, 201);
+}
+
+async function agentGoal(req: Request, d: Deps) {
+  const token = authHeader(req, "AcornGoal") ?? "";
+  const denied = new ApiError("unauthorized", "approval missing, expired or revoked");
+  if (!/^ag_[a-f0-9]{64}$/.test(token)) throw denied;
+  const hash = await sha256(token);
+  const [g] = await d.sql`select g.child_id, g.game, c.family_id from acorn_private.goal_access g
+    join children c on c.id = g.child_id join adults a on a.user_id = g.owner_id and a.family_id = c.family_id
+    where token_hash = ${hash} and expires_at > ${nowTs(d)} and a.role = 'owner'`;
+  if (!g || !(await linkedGames(d, g.family_id, g.child_id)).includes(g.game)) throw denied;
+  const summary = await goalForGame(d, g.family_id, g.child_id, g.game);
+  const [active] = await d.sql`select 1 from acorn_private.goal_access where token_hash = ${hash} and expires_at > ${nowTs(d)}`;
+  if (!active) throw denied;
+  return privateJson(summary);
 }
 
 // ------------------------------------------------------------------ the weekly email
@@ -666,12 +789,15 @@ async function getMe(req: Request, d: Deps): Promise<Response> {
 async function patchMe(req: Request, d: Deps): Promise<Response> {
   const p = await familyParent(req, d);
   const b = await body(req);
+  if ("tz" in b) {
+    need(p.role === "owner", "only the owner can change the family time zone", "forbidden");
+    need(typeof b.tz === "string" && b.tz.length <= 64 && safeTz(b.tz) === b.tz, "tz: a time zone like America/Toronto");
+  }
   if ("weekly_email" in b) {
     need(typeof b.weekly_email === "boolean", "weekly_email: true or false");
     await d.sql`update adults set weekly_email = ${b.weekly_email} where user_id = ${p.userId}`;
   }
   if ("tz" in b) {
-    need(typeof b.tz === "string" && b.tz.length <= 64 && safeTz(b.tz) === b.tz, "tz: a time zone like America/Toronto");
     await d.sql`update families set tz = ${b.tz} where id = ${p.familyId}`;
   }
   return await getMe(new Request(req.url, { headers: req.headers }), d);
@@ -729,7 +855,7 @@ export async function weekly(d: Deps): Promise<Row> {
 // ------------------------------------------------------------------ snapshots
 
 async function getSnapshots(req: Request, d: Deps, childId: string, game: string): Promise<Response> {
-  await childAccess(req, d, childId);
+  await childAccess(req, d, childId, game);
   const rows = await d.sql`select dev, rev, saved_at, path from snapshots where child_id = ${childId} and game = ${game} order by saved_at desc`;
   const out = [];
   for (const r of rows) {
@@ -740,13 +866,14 @@ async function getSnapshots(req: Request, d: Deps, childId: string, game: string
 }
 
 async function putSnapshot(req: Request, d: Deps, childId: string, game: string, dev: string): Promise<Response> {
-  const a = await childAccess(req, d, childId);
+  const a = await childAccess(req, d, childId, game);
   need(a.device && a.device.id === dev, "a device uploads only its own snapshot", "forbidden");
-  need(a.device!.game === game, "this device was paired for another game", "forbidden");
   const snap = await body(req, MAX_SNAPSHOT);
   const errs = schemaErrors(snap, SCHEMAS.snapshot_v1);
   if (errs.length) throw new ApiError("bad_request", errs.slice(0, 3).join("; "));
   need(snap.game === game && snap.dev === dev, "snapshot game and dev must match the path");
+  const [profile] = await d.sql`select 1 from device_profiles where dev = ${dev} and profile = ${snap.profile} and child_id = ${childId} and not guest`;
+  need(profile, "snapshot profile is not linked to this child", "forbidden");
   need(snap.child === null || snap.child === undefined || snap.child === childId, "snapshot child must match the path");
   const [cur] = await d.sql`select rev from snapshots where child_id = ${childId} and game = ${game} and dev = ${dev}`;
   if (cur && snap.rev <= cur.rev) throw new ApiError("conflict", "an equal or newer snapshot is stored", { stored_rev: cur.rev });
@@ -774,7 +901,7 @@ async function settingsDoc(sql: Sql, childId: string, game: string): Promise<Row
 
 async function getSettings(req: Request, d: Deps, childId: string, game: string): Promise<Response> {
   need(GAME.test(game), "game");
-  await childAccess(req, d, childId);
+  await childAccess(req, d, childId, game);
   return json(await settingsDoc(d.sql, childId, game));
 }
 
@@ -794,9 +921,8 @@ function checkValue(spec: Row, v: unknown): boolean {
 
 async function patchSettings(req: Request, d: Deps, childId: string, game: string): Promise<Response> {
   need(GAME.test(game), "game");
-  const a = await childAccess(req, d, childId);
+  const a = await childAccess(req, d, childId, game);
   if (a.parent) need(["owner", "caregiver"].includes(a.parent.role!), "viewers can't change settings", "forbidden");
-  if (a.device) need(a.device.game === game, "this device was paired for another game", "forbidden");
   const b = await body(req);
   need(b.fields && typeof b.fields === "object" && !Array.isArray(b.fields), "fields: {key: {value}}");
   const [m] = await d.sql`select body from manifests where game = ${game} order by code desc limit 1`;
@@ -839,7 +965,8 @@ async function getManifest(d: Deps, game: string, which: string): Promise<Respon
     ? await d.sql`select body from manifests where game = ${game} order by code desc limit 1`
     : await d.sql`select body from manifests where game = ${game} and code = ${Number(which)}`;
   if (!rows.length) throw new ApiError("not_found", "no manifest");
-  return json(rows[0].body);
+  const manifest = rows[0].body;
+  return json({ ...manifest, title: gameTitle(game, manifest.title) });
 }
 
 // ------------------------------------------------------------------ retention
@@ -851,6 +978,9 @@ export async function retention(d: Deps): Promise<Row> {
   cutoff.setUTCMonth(cutoff.getUTCMonth() - RETENTION_MONTHS);
   const graceCutoff = new Date(d.now() - IDLE_DELETE_DAYS * 86400_000);
   await d.sql`delete from pair_requests where expires_at < ${nowTs(d)}`;
+  await d.sql`delete from acorn_private.goal_access where expires_at <= ${nowTs(d)}`;
+  await d.sql`update acorn_private.art_packs set expires_at = null, token_hash = null, pending = null, pending_until = null
+    where expires_at <= ${nowTs(d)} or pending_until <= ${nowTs(d)}`;
   // a batch goes when none of its children has played since the cutoff
   const old = await d.sql`select u.game, u.dev, u.first_seq, u.last_seq, u.path from uploads u
     where u.received_at < ${cutoff}
@@ -919,6 +1049,32 @@ export async function handle(req: Request, d: Deps): Promise<Response> {
     if ((a = route("GET", "/family/weekly-email"))) return await previewWeekly(req, d);
     if ((a = route("POST", "/family/weekly-email/test"))) return await testWeekly(req, d);
     if ((a = route("GET", "/children/:c/report"))) return await getReport(req, d, url, a[0]);
+    if ((a = route("GET", "/children/:c/goals"))) return await goalPreview(req, d, a[0]);
+    if (route("POST", "/agent/art-pack")) {
+      const token = authHeader(req, "AcornArt") ?? "";
+      if (!/^art_[a-f0-9]{64}$/.test(token)) throw new ApiError("unauthorized", "creator invitation required");
+      need(!url.search, "the parent chooses the destination");
+      return privateJson(await propose(req, d, await sha256(token)), 201);
+    }
+    if ((a = route("GET", "/children/:c/games/:g/devices/:d/art-pack")) ||
+        (a = route("POST", "/children/:c/games/:g/devices/:d/art-pack"))) {
+      const owner = await familyParent(req, d, ["owner"]);
+      return privateJson(await managePack(req, d, owner, a[0], a[1], a[2], async () => {
+        const token = "art_" + hex(32);
+        return { token, hash: await sha256(token) };
+      }));
+    }
+    if ((a = route("GET", "/children/:c/games/:g/art-pack"))) {
+      const access = await childAccess(req, d, a[0], a[1]);
+      if (!access.device) throw new ApiError("forbidden", "paired tablet only");
+      return privateJson(await downloadPack(d, a[0], a[1], access.device.id));
+    }
+    if ((a = route("POST", "/children/:c/games/:g/agent-access")) ||
+      (a = route("DELETE", "/children/:c/games/:g/agent-access"))) return await goalAccess(req, d, a[0], a[1]);
+    if (route("GET", "/agent/goal")) {
+      need(!url.search, "goal selection is fixed by the parent");
+      return await agentGoal(req, d);
+    }
     if ((a = route("GET", "/children/:c/games/:g/records"))) return await getRecords(req, d, url, a[0], a[1]);
     if ((a = route("GET", "/children/:c/games/:g/snapshots"))) return await getSnapshots(req, d, a[0], a[1]);
     if ((a = route("PUT", "/children/:c/games/:g/snapshots/:dev"))) return await putSnapshot(req, d, a[0], a[1], a[2]);

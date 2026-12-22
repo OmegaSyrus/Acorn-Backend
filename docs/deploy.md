@@ -1,4 +1,6 @@
-# Deploying Acorn Arithmetic
+# Deploying Acorn Grown-ups and the shared family API
+
+Follow the [parent integration release checks](parent-agent.md#release-checks) for the private migrations, identity linking and optional MCP tools. See the [game handoff](game-handoff.md) for restore, art sync and purchase separation.
 
 The production project is [Acorn Arithmetic](https://supabase.com/dashboard/project/xwwjnwnegrdapqkwkfbf)
 in Oregon (`us-west-2`). The game and parent app use

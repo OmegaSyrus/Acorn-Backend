@@ -1,6 +1,6 @@
 // Subscribe only while an adult has a child's records open. The channel
 // invalidates the view. The API still checks family membership on each read.
-export function watchUploads(sb, family, game, refresh, status) {
+export function watchUploads(sb, family, refresh, status) {
   let active = true;
   let timer;
   const schedule = () => {
@@ -11,7 +11,7 @@ export function watchUploads(sb, family, game, refresh, status) {
     .on("postgres_changes", {
       event: "INSERT", schema: "public", table: "uploads", filter: `family_id=eq.${family}`,
     }, ({ new: row }) => {
-      if (active && row?.family_id === family && row.game === game) schedule();
+      if (active && row?.family_id === family) schedule();
     })
     .subscribe((state) => {
       if (!active) return;
