@@ -4,7 +4,9 @@
 // through the game: there are no level or world controls here.
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
 import { CONFIG } from "./config.js";
-import { discoverProviders, forgetEmail, signIn } from "./auth.js";
+import { accountLink, discoverProviders, forgetEmail, signIn } from "./auth.js";
+import { artControls } from "./packs.js";
+import { showGoals } from "./goals.js";
 import { watchUploads } from "./live.js";
 
 const sb = createClient(CONFIG.supabaseUrl, CONFIG.supabaseKey, {
@@ -30,6 +32,16 @@ const state = { session: null, family: null, skills: {}, view: "home", child: nu
 
 function esc(v) {
   return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+function gameName(game, title) {
+  return game === "acorn-math" ? "Acorn Math: Arithmetic" : title || game;
+}
+function linkedTablets(family, c) {
+  return family.devices.filter(d => d.profiles?.some(p => !p.guest && p.child === c.child));
+}
+function childLabel(c) {
+  const same = state.family.children.filter(k => k.nickname === c.nickname);
+  return same.length > 1 ? c.nickname + " · " + c.child.slice(-6) : c.nickname;
 }
 function picName(id) {
   return PICTURES.labels[id] ?? id;
@@ -140,7 +152,7 @@ class ApiErr extends Error {
 async function api(method, path, body) {
   const { data } = await sb.auth.getSession();
   const token = data.session?.access_token;
-  if (!token) throw new ApiErr(401, { detail: "Please sign in again." });
+  if (!token || data.session.user.id !== state.session?.user.id) throw new ApiErr(401, { detail: "Please sign in again." });
   const r = await fetch(CONFIG.api + path, {
     method,
     headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
@@ -245,6 +257,7 @@ function render() {
     return;
   }
   if (state.family === "none") return consentView(msg);
+  if (state.view === "goals" && state.child) return goalsView();
   if (state.view === "records" && state.child) return recordsView(msg);
   if (state.view === "print" && state.child) return printView(msg);
   if (state.view === "controls" && state.child) return controlsView(msg);
@@ -255,7 +268,7 @@ function consentView(msg) {
   app.innerHTML = `
     <div class="card">
       <h2>Make your family</h2>
-      <p>Acorn Mathematics keeps your children's play records so you can see how they are doing. Here is what we keep:</p>
+      <p>Acorn Grown-ups keeps your children's play records so you can see how they are doing. Here is what we keep:</p>
       <ul>
         <li>Each child's nickname, a picture, and a birth year if you add one. No real names are needed.</li>
         <li>Their answers, time spent and the levels they played.</li>
@@ -273,7 +286,9 @@ function consentView(msg) {
     make.disabled = true;
     agree.disabled = true;
     try {
-      state.family = await api("POST", "/family", { consent_version: CONFIG.consentVersion, consent_method: "web_checkbox" });
+      const family = await api("POST", "/family", { consent_version: CONFIG.consentVersion, consent_method: "web_checkbox" });
+      if (!make.isConnected) return;
+      state.family = family;
       state.msg = null;
       render();
     } catch (e) {
@@ -288,10 +303,10 @@ function homeView(msg) {
   const f = state.family;
   const canEdit = f.role === "owner" || f.role === "caregiver";
   const pending = load(PENDING_PAIR) ?? "";
-  const childName = Object.fromEntries(f.children.map((c) => [c.child, c.nickname]));
+  const childName = Object.fromEntries(f.children.map((c) => [c.child, childLabel(c)]));
   app.innerHTML = `
     <h2 class="family-title">Your family</h2>
-    <p class="family-sub">${plural(f.children.length, "child", "children")} · ${plural(f.devices.length, "tablet")} linked</p>
+    <p class="family-sub">${plural(f.children.length, "child", "children")} · ${plural(new Set(f.devices.map(d => d.game)).size, "game")} · ${plural(f.devices.length, "installation")} linked</p>
     ${msg}
     <div class="card">
       <h2>Children</h2>
@@ -300,11 +315,12 @@ function homeView(msg) {
           <div class="item" data-child="${esc(c.child)}">
             <div class="child-info"><div class="pic">${pic(c.picture)}</div>
             <div class="grow">
-              <b>${esc(c.nickname)}</b>${c.birth_year ? ` <span class="muted small">born ${esc(c.birth_year)}</span>` : ""}<br>
+              <b>${esc(childLabel(c))}</b>${c.birth_year ? ` <span class="muted small">born ${esc(c.birth_year)}</span>` : ""}<br>
+              <span class="small">${esc([...new Set(linkedTablets(f, c).map(d => gameName(d.game, d.title)))].join(" · ") || "No games linked yet")}</span><br>
               <span class="muted small">${c.last_play_at ? "Last played " + when(c.last_play_at) : "No play recorded yet"}</span>
             </div>
             ${canEdit ? `<button class="ghost" data-act="edit">Edit</button>` : ""}</div>
-            <div class="profile-actions"><button data-act="records">Report</button>
+            <div class="profile-actions"><button data-act="goals">Today</button><button class="ghost" data-act="records">Report</button>
             <button class="ghost" data-act="print">Print</button>
             <button class="ghost" data-act="controls">Controls</button>
             </div>
@@ -323,13 +339,15 @@ function homeView(msg) {
     </div>
 
     <div class="card">
-      <h2>Tablets</h2>
+      <h2>Games and tablets</h2>
+      <p class="muted small">Link each game separately, even on the same tablet. Open Acorn Math for Acorn Math: Arithmetic.</p>
+      <button class="ghost" id="reloadFamily">Refresh player links</button>
       <div class="list">
         ${f.devices.length ? f.devices.map((d) => `
           <div class="item" data-dev="${esc(d.dev)}">
             <div class="device-info"><div class="pic" aria-hidden="true"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="2" width="16" height="20" rx="3"/><path d="M10 18h4"/></svg></div>
             <div class="grow">
-              <b>${esc(d.name)}</b> <span class="muted small">${d.game === CONFIG.game ? "Acorn Math" : esc(d.game)}${d.app ? ` ${esc(d.app)}` : ""}</span><br>
+              <b>${esc(d.name)}</b> <span class="muted small">${esc(gameName(d.game, d.title))}${d.app ? ` ${esc(d.app)}` : ""}</span><br>
               <span class="muted small">Added ${when(d.paired_at)} · last seen ${when(d.last_seen_at)}</span><br>
               <span class="small">${(d.profiles ?? []).filter((p) => !p.guest).map((p) => `${esc(p.nickname || "profile")} → ${esc(childName[p.child] ?? "not linked")}`).join(" · ") || `<span class="muted">No players linked yet: pick who is who on the tablet.</span>`}</span>
             </div></div>
@@ -354,6 +372,8 @@ function homeView(msg) {
 
     <details class="card"><summary>Account and data</summary>
       <p>Signed in as ${esc(state.session.user.email)}</p>
+      <div id="identities"></div>
+      <p>To restore progress on a new tablet, link the game to this family and choose the existing child in the game. A synced backup is required. Google Play purchases are handled separately in the game.</p>
       <p class="muted small">You are the family's ${esc(f.role)}. Download a copy of your records here. Only the owner can delete the family.</p>
       <div class="row">
         <button class="ghost" id="export">Download everything (JSON)</button>
@@ -361,12 +381,14 @@ function homeView(msg) {
       </div>
     </details>`;
 
+  accountLink(app, sb, state.session.user);
+  document.getElementById("reloadFamily").onclick = refresh;
   app.querySelectorAll("[data-child]").forEach((el) => {
     const id = el.dataset.child;
     const c = f.children.find((x) => x.child === id);
     el.querySelectorAll("button").forEach((b) => (b.onclick = async () => {
       const act = b.dataset.act;
-      if (act === "records" || act === "print" || act === "controls") {
+      if (act === "goals" || act === "records" || act === "print" || act === "controls") {
         state.view = act;
         state.child = id;
         state.msg = null;
@@ -385,7 +407,7 @@ function homeView(msg) {
           if (!name?.trim()) return;
           await api("PATCH", `/devices/${id}`, { name: name.trim() });
         } else {
-          if (!confirm(`Remove ${d.name}? It keeps working as a game but stops sending records.`)) return;
+          if (!confirm(`Remove ${gameName(d.game, d.title)} on ${d.name}? This stops sync and revokes affected agent access and custom content. The game still works.`)) return;
           await api("DELETE", `/devices/${id}`);
         }
         state.msg = null;
@@ -424,7 +446,7 @@ function homeView(msg) {
         throw error;
       });
       store(PENDING_PAIR, null);
-      state.msg = { text: `${r.name} is now in your family. On the tablet, pick which player is which child.` };
+      state.msg = { text: `${r.name} is now linked to ${gameName(r.game, r.title)}. On the tablet, pick which player is which child.` };
       await refresh();
     });
   };
@@ -511,10 +533,10 @@ function plural(n, one, many = one + "s") {
 }
 
 function childNav(c, active) {
-  const tabs = [["records", "Report"], ["print", "Printable record"], ["controls", "Controls"]];
+  const tabs = [["goals", "Today"], ["records", "Report"], ["print", "Print"], ["controls", "Controls"]];
   return `
     <p class="noprint"><button class="ghost controls-back" id="back">← Your family</button></p>
-    <div class="row noprint" style="margin-bottom:10px"><div class="pic">${pic(c.picture)}</div><h2 class="grow child-title" style="margin:0">${esc(c.nickname)}</h2></div>
+    <div class="row noprint" style="margin-bottom:10px"><div class="pic">${pic(c.picture)}</div><h2 class="grow child-title" style="margin:0">${esc(childLabel(c))}</h2></div>
     <div class="tabs noprint">${tabs.map(([v, l]) => `<button class="${v === active ? "" : "ghost"}" aria-pressed="${v === active}" data-view="${v}">${l}</button>`).join("")}</div>`;
 }
 function wireNav() {
@@ -538,7 +560,7 @@ function currentChild() {
   return c;
 }
 
-/** One game's numbers: tiles, progress, skills, sums to practise. Shared by the report and the print page. */
+/** One game's numbers: tiles, progress, skills, questions to practise. Shared by the report and the print page. */
 function gameSection(g, { print = false } = {}) {
   const p = g.progress;
   const worlds = p?.worlds?.length ? `
@@ -552,9 +574,9 @@ function gameSection(g, { print = false } = {}) {
     ${g.by_skill.map((s) => `<tr><td>${esc(s.label)}</td><td>${s.tries}</td><td>${print ? `${s.right_pct}%` : bar(s.right_pct)}</td><td>${s.avg_secs} s</td></tr>`).join("")}
     </table></div>` : "";
   const practice = g.practice.length ? `
-    <h3>Sums to practise</h3>
+    <h3>Questions to practise</h3>
     <p class="muted small">Missed at least once, or right but slow (${g.slow_secs} s or more).</p>
-    <div class="scroll"><table><tr><th>Sum</th><th>Tries</th><th>Missed</th><th>Slow</th><th>Average time</th></tr>
+    <div class="scroll"><table><tr><th>Question</th><th>Tries</th><th>Missed</th><th>Slow</th><th>Average time</th></tr>
     ${g.practice.map((x) => `<tr><td><b>${esc(x.q)}</b></td><td>${x.tries}</td><td>${x.missed}</td><td>${x.slow}</td><td>${x.avg_secs} s</td></tr>`).join("")}
     </table></div>` : "";
   const counts = new Map();
@@ -569,11 +591,19 @@ function gameSection(g, { print = false } = {}) {
       <div class="stat"><b>${g.answers}</b>questions answered</div>
       <div class="stat"><b>${g.right_pct}%</b>right first time</div>
       <div class="stat"><b>${g.levels_cleared}</b>levels finished</div>
-      <div class="stat"><b>${g.fights_won + g.bosses_won}</b>fights and bosses won</div>
+      ${g.game === "acorn-math" ? `<div class="stat"><b>${g.fights_won + g.bosses_won}</b>fights and bosses won</div>` : ""}
       ${p?.level_setting ? `<div class="stat"><b>Level ${p.level_setting}</b>the game's Level now</div>` : ""}
     </div>
     ${p?.worlds_complete?.length ? `<p><b>Worlds complete:</b> ${esc(p.worlds_complete.join(", "))}</p>` : ""}
     ${cleared}${worlds}${skills}${practice}`;
+}
+
+function goalsView() {
+  const c = currentChild();
+  if (!c) return;
+  app.innerHTML = `${childNav(c, "goals")}<div id="goals"><p class="card" role="status">Checking recent play…</p></div>`;
+  wireNav();
+  return showGoals(document.getElementById("goals"), state.family, { ...c, nickname: childLabel(c) }, { api, esc, gameName, when, refresh });
 }
 
 async function recordsView(msg) {
@@ -597,7 +627,7 @@ async function recordsView(msg) {
     const id = ++request;
     return loadRecords(c, box, () => box.isConnected && request === id);
   };
-  stopRecords = watchUploads(sb, state.family.family, CONFIG.game, refreshRecords, (connected) => {
+  stopRecords = watchUploads(sb, state.family.family, refreshRecords, (connected) => {
     live.dataset.online = String(connected);
     live.textContent = connected ? "Live · Updates when a tablet syncs" : "Live updates paused. Reload for the latest records.";
   });
@@ -605,12 +635,11 @@ async function recordsView(msg) {
 }
 
 async function loadRecords(c, box, current) {
-  let rep, rec;
+  let rep;
   const days = state.days;
   try {
     rep = await api("GET", `/children/${c.child}/report?days=${days}`);
     if (!current()) return;
-    rec = await api("GET", `/children/${c.child}/games/${CONFIG.game}/records?days=${days}&limit=200`).catch(() => ({ lines: [] }));
   } catch (e) {
     if (current()) box.innerHTML = `<div class="msg err">${esc(e.message)}</div>`;
     return;
@@ -621,21 +650,26 @@ async function loadRecords(c, box, current) {
     box.innerHTML = `<p class="muted">Nothing yet in this time. Records show up after ${esc(c.nickname)} plays on a tablet in your family, with their player picked on the tablet.</p>`;
     return;
   }
-  const recent = rec.lines.filter((l) => l.kind === "answer").slice(0, 30).map((l) => `
+  const sections = await Promise.all(played.map(async (g) => {
+    const rec = await api("GET", `/children/${c.child}/games/${encodeURIComponent(g.game)}/records?days=${days}&limit=200`).catch(() => null);
+    const recent = (rec?.lines ?? []).filter((l) => l.kind === "answer").slice(0, 30).map((l) => `
     <tr><td>${new Date(l.t * 1000).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}</td><td>${esc(WHERE[l.where] ?? l.where ?? "")}</td><td>${esc(l.q ?? "")}</td>
     <td>${esc(l.pick)}</td><td>${esc(l.answer)}</td><td>${l.right ? `<span class="ok">✓</span>` : `<span class="no">✗</span>`}</td><td>${esc(l.secs)} s</td></tr>`).join("");
-  box.innerHTML = played.map((g) => `
+    return `
     <section class="game">
-      ${rep.games.length > 1 ? `<h2>${esc(g.title)}</h2>` : ""}
+      <h2>${esc(gameName(g.game, g.title))}</h2>
       ${gameSection(g)}
       <h3>Play sessions</h3>
       <div class="scroll"><table><tr><th>When</th><th>Length</th><th>Questions</th><th>Right</th><th>Worlds</th></tr>
       ${g.sessions.slice(0, 20).map((x) => `<tr><td>${day(x.start)} ${clock(x.start)}</td><td>${x.minutes} min</td><td>${x.answers}</td><td>${pct(x.right, x.answers)}%</td><td>${esc(x.worlds.join(", "))}</td></tr>`).join("")}
       </table></div>
       ${g.truncated ? `<p class="muted small">This was a lot of play: only the newest records are counted.</p>` : ""}
-    </section>`).join("<hr>") + (recent ? `
-    <h3>Latest answers</h3>
-    <div class="scroll"><table><tr><th>When</th><th>Where</th><th>Question</th><th>Picked</th><th>Answer</th><th></th><th>Time</th></tr>${recent}</table></div>` : "");
+      ${!rec ? `<p class="muted">Latest answers unavailable.</p>` : recent ? `
+      <h3>Latest answers</h3>
+    <div class="scroll"><table><tr><th>When</th><th>Where</th><th>Question</th><th>Picked</th><th>Answer</th><th></th><th>Time</th></tr>${recent}</table></div>` : ""}
+    </section>`;
+  }));
+  if (current()) box.innerHTML = sections.join("<hr>");
 }
 
 // ------------------------------------------------------------ printable record
@@ -658,7 +692,7 @@ async function printView(msg) {
   state.printTo ??= dateInput(today);
   app.innerHTML = `${childNav(c, "print")}
     <div class="card noprint">
-      <p class="muted small">A record of ${esc(c.nickname)}'s maths play for a homeschool file: dates, time spent, skills practised and levels finished. Pick the dates, then print or save as PDF.</p>
+      <p class="muted small">This record covers ${esc(c.nickname)}’s play dates, time spent, skills practised and levels finished across Acorn games. Pick the dates, then print or save as PDF.</p>
       <form id="range" class="row">
         <label class="small">From <input type="date" id="pf" value="${esc(state.printFrom)}" required></label>
         <label class="small">To <input type="date" id="pt" value="${esc(state.printTo)}" required></label>
@@ -697,16 +731,16 @@ async function printView(msg) {
   sheet.innerHTML = `
     <div class="sheet-head">
       <div>
-        <h2 style="margin:0">Maths learning record</h2>
+        <h2 style="margin:0">Acorn learning record</h2>
         <p style="margin:4px 0 0"><b>${esc(c.nickname)}</b>${c.birth_year ? ` · born ${esc(c.birth_year)}` : ""}</p>
         <p class="muted small" style="margin:0">${esc(long(from))} to ${esc(long(to - 86400))}</p>
       </div>
-      <div class="small muted" style="text-align:right">Acorn Mathematics<br>Printed ${esc(long(today))}</div>
+      <div class="small muted" style="text-align:right">Acorn Grown-ups<br>Printed ${esc(long(today))}</div>
     </div>
     <p><b>${mins(total)}</b> of play on <b>${plural(daysPlayed, "day")}</b> in this period.</p>
     ${rep.games.map((g) => `
       <section class="game">
-        <h2>${esc(g.title)}</h2>
+        <h2>${esc(gameName(g.game, g.title))}</h2>
         ${g.answers || g.minutes ? gameSection(g, { print: true }) : `<p class="muted">No play in this period.</p>`}
         ${g.sessions.length ? `
         <h3>Sessions</h3>
@@ -731,8 +765,12 @@ async function controlsView(msg) {
   const canEdit = f.role === "owner" || f.role === "caregiver";
   app.innerHTML = `${childNav(c, "controls")}<div id="ctl"><p class="muted">Loading…</p></div>${msg}`;
   wireNav();
-  const games = [...new Set([CONFIG.game, ...f.devices.map((d) => d.game)])];
+  const box = document.getElementById("ctl");
+  const devices = linkedTablets(f, c);
+  const games = [...new Set(devices.map((d) => d.game))];
   const parts = [];
+  if (!games.length) parts.push('<p class="card">Link a player on the tablet, then refresh player links on the family page.</p>');
+  const settings = new Map();
   for (const game of games) {
     let m = null, doc = null;
     try {
@@ -740,11 +778,11 @@ async function controlsView(msg) {
       if (r.ok) m = await r.json();
       doc = await api("GET", `/children/${c.child}/games/${encodeURIComponent(game)}/settings`);
     } catch (e) {
-      parts.push(`<div class="card"><h2>${esc(m?.title ?? game)}</h2><div class="msg err">${esc(e.message)}</div></div>`);
+      parts.push(`<div class="card" data-game="${esc(game)}"><h2>${esc(gameName(game, m?.title))}</h2><div class="msg err">${esc(e.message)}</div></div>`);
       continue;
     }
     const specs = (m?.settings ?? []).filter((s) => s.scope !== "device");
-    const devCodes = f.devices.filter((d) => d.game === game && d.code).map((d) => d.code);
+    const devCodes = devices.filter((d) => d.game === game && d.code).map((d) => d.code);
     const oldest = devCodes.length ? Math.min(...devCodes) : null;
     const field = (s) => {
       const cur = doc.fields[s.key]?.value ?? s.default;
@@ -759,21 +797,27 @@ async function controlsView(msg) {
       return `<div class="item"><div class="grow"><label for="${esc(id)}"><b>${esc(s.label)}</b></label>${s.help ? `<br><span class="muted small">${esc(s.help)}</span>` : ""}${old}</div>${input}</div>`;
     };
     parts.push(`<div class="card" data-game="${esc(game)}">
-      <h2>${esc(m?.title ?? game)}</h2>
+      <h2>${esc(gameName(game, m?.title))}</h2>
       ${specs.length ? `<form class="list">${specs.map(field).join("")}
         ${canEdit ? `<div class="item"><button>Save</button><span class="muted small" role="status" data-saved></span></div>` : ""}</form>`
-        : `<p class="muted">This version of the game has no grown-up controls yet. Time limits arrive with the tablet update that links it to your family.</p>`}
-      <p class="muted small">Levels and worlds are never changed from here: ${esc(c.nickname)} moves through the game by playing.</p>
+        : `<p class="muted">No play controls are available for this game version.</p>`}
+      ${specs.length ? `<p class="muted small">Play limits apply to ${esc(childLabel(c))} across linked tablets for this game.</p>` : ""}
     </div>`);
-    state.specs = { ...(state.specs ?? {}), [game]: specs };
+    settings.set(game, specs);
   }
-  if (state.view !== "controls" || state.child !== c.child) return;
-  document.getElementById("ctl").innerHTML = parts.join("");
+  if (!box.isConnected) return;
+  box.innerHTML = parts.join("");
+  const math = box.querySelector('[data-game="acorn-math"]');
+  if (math && f.role === "owner") {
+    for (const tablet of devices.filter(d => d.game === "acorn-math")) {
+      artControls(math, { ...c, nickname: childLabel(c) }, tablet, { api, esc, when });
+    }
+  }
   app.querySelectorAll("[data-game] form").forEach((form) => (form.onsubmit = async (ev) => {
     ev.preventDefault();
     const game = form.closest("[data-game]").dataset.game;
     const fields = {};
-    for (const s of state.specs[game]) {
+    for (const s of settings.get(game)) {
       const el = document.getElementById(`set_${game}_${s.key}`);
       fields[s.key] = { value: s.type === "bool" ? el.checked : s.type === "int" ? Number(el.value) : s.type === "time" ? (el.value || null) : el.value };
     }
@@ -801,7 +845,10 @@ async function emailCard() {
   // the page was drawn again while this loaded: that drawing fills its own card
   if (!box.isConnected) return;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  if (!me.tz && tz) api("PATCH", "/family/me", { tz }).catch(() => {});
+  if (!me.tz && tz && me.role === "owner") {
+    const family = state.family;
+    api("PATCH", "/family/me", { tz }).then(() => { family.tz = tz; }).catch(() => {});
+  }
   box.innerHTML = `
     <label class="row"><input type="checkbox" id="wk" ${me.weekly_email && me.mail_on ? "checked" : ""} ${me.mail_on ? "" : "disabled"}>
       <span>Email me a short report each week${me.email ? ` at <b>${esc(me.email)}</b>` : ""}</span></label>

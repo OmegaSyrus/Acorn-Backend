@@ -11,6 +11,8 @@ export async function discoverProviders(config) {
     googleReady = response.ok && (await response.json()).external?.google === true;
     const provider = document.getElementById("googleOption");
     if (provider) provider.hidden = !googleReady;
+    const link = document.getElementById("linkGoogle");
+    if (link) link.hidden = !googleReady;
   } catch { /* email remains available */ }
 }
 
@@ -18,13 +20,43 @@ export function forgetEmail() {
   email = "";
 }
 
+export function accountLink(app, sb, user) {
+  const box = app.querySelector("#identities");
+  if (user.identities?.some(i => i.provider === "google") || user.app_metadata?.providers?.includes("google")) {
+    box.textContent = "Google sign-in connected.";
+    return;
+  }
+  const button = document.createElement("button");
+  button.id = "linkGoogle";
+  button.className = "ghost";
+  button.textContent = "Link Google sign-in to this account";
+  button.hidden = !googleReady;
+  box.append(button);
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      const current = await sb.auth.getUser();
+      if (!button.isConnected || current.data.user?.id !== user.id) throw new Error();
+      const result = await sb.auth.linkIdentity({ provider: "google", options: { redirectTo } });
+      if (result.error) throw result.error;
+    } catch {
+      box.querySelector("[role=status]")?.remove();
+      const note = document.createElement("p");
+      note.setAttribute("role", "status");
+      note.textContent = "Couldn’t link Google. Keep using your existing sign-in. Separate family accounts cannot be merged here.";
+      box.append(note);
+      button.disabled = false;
+    }
+  };
+}
+
 export function signIn(app, sb, pending) {
   app.innerHTML = `
     <div class="grove" aria-hidden="true"><i class="fox"></i><i class="hedgehog"></i></div>
     <section class="welcome" aria-labelledby="welcome-title">
-      <div class="brand"><img src="./icons/acorn-180.png" alt="" width="44" height="44">Acorn Math</div>
+      <div class="brand"><img src="./icons/acorn-180.png" alt="" width="44" height="44">Acorn</div>
       <h1 id="welcome-title">Grown-ups</h1>
-      <p class="intro">Follow your child’s progress, connect a tablet and set play limits.</p>
+      <p class="intro">See today’s goals, follow progress and set play limits across all your Acorn games.</p>
       <p class="pair-note" id="pendingPair" hidden></p>
       <div id="googleOption" ${googleReady ? "" : "hidden"}>
         <button class="google" id="google" type="button">

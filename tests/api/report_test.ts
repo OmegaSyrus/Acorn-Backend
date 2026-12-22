@@ -57,7 +57,7 @@ Deno.test("report: one section per game with time, sums, levels and worlds", asy
     assertEquals(r.body.games.length, 1);
     const g = r.body.games[0];
     assertEquals(g.game, "acorn-math");
-    assertEquals(g.title, "Acorn Mathematics");
+    assertEquals(g.title, "Acorn Math: Arithmetic");
     assertEquals(g.answers, 5);
     assertEquals(g.right, 4);
     assertEquals(g.right_pct, 80);
@@ -100,7 +100,7 @@ Deno.test("weekly email: preview, settings, test send, the weekly job sends once
     const pv = await w.call("GET", "/family/weekly-email", { auth: parent });
     assertEquals(pv.status, 200);
     assert(pv.body.subject.includes("Bear"));
-    assert(pv.body.text.includes("Acorn Mathematics"));
+    assert(pv.body.text.includes("Acorn Math: Arithmetic"));
     assert(pv.body.text.includes("4 + 2"), "the sum to practise");
     assert(pv.body.html.includes("Levels finished"));
     assertEquals((await w.call("POST", "/family/weekly-email/test", { auth: parent })).body.reason, "mail_off");
@@ -146,4 +146,124 @@ Deno.test("report pieces: sessions split on gaps and devices; empty week reads w
   assert(e.text.includes("No play this week."));
   const lv = (label: string, num: number) => ({ world: "", label, num, id: null, at: 0 });
   assertEquals(clearedText([lv("Lava Caves", 2), lv("Lava Caves", 2), lv("Bog", 1)]), "Lava Caves 2 (2 times), Bog 1");
+});
+
+Deno.test("learning goal: parent preview, child and game scope, revocation, expiry and unlinking", async () => {
+  const w = await world();
+  try {
+    const { parent, bear, dev, now } = await setup(w);
+    const other = await parentWithFamily(w, C);
+    const preview = "/children/" + bear + "/goals";
+    const path = "/children/" + bear + "/games/acorn-math/agent-access";
+    const issue = (auth = parent, endpoint = path) => w.call("POST", endpoint, { auth, body: { approve: true } });
+    const read = (auth: string, query = "") => w.call("GET", "/agent/goal" + query, { auth });
+    const second = (await w.call("POST", "/family/children", { auth: parent, body: { nickname: "Bear" } })).body.child;
+    await w.call("PATCH", "/family/me", { auth: parent, body: { tz: "America/Toronto" } });
+    assertEquals((await w.call("GET", preview, { auth: other })).status, 404);
+    assertEquals((await issue(other)).status, 404);
+    assertEquals((await issue(dev)).status, 401);
+    assertEquals((await issue(parent, path.replace(bear, second))).status, 404);
+    assertEquals((await issue(parent, path.replace("acorn-math", "acorn-phonics"))).status, 404);
+    assertEquals((await w.call("POST", path, { auth: parent, body: {} })).status, 400);
+    assertEquals((await read(parent)).status, 401);
+    const first = await issue();
+    assertEquals(first.status, 201);
+    const auth = "AcornGoal " + first.body.token;
+    const r = await read(auth);
+    assertEquals(r.status, 200);
+    assertEquals(r.body.status, "clear");
+    assert(r.body.goal.includes("Crystal Mines at Level 2"));
+    assert(r.body.reason.includes("Add two"));
+    assertEquals(r.body.last_save_sync, now);
+    assertEquals(Object.keys(r.body).sort(), ["goal", "last_save_sync", "product", "reason", "status", "weekly"]);
+    assert(!JSON.stringify(r.body).includes("Bear"));
+    const view = await w.call("GET", preview, { auth: parent });
+    assertEquals(view.body.games[0].preview, r.body);
+    assert(!JSON.stringify(view).includes(first.body.token));
+    assertEquals((await read(auth, "?child=" + second)).status, 400);
+    assertEquals((await w.call("GET", "/family", { auth })).status, 401);
+    assertEquals((await w.call("PATCH", "/children/" + bear + "/games/acorn-math/settings", { auth })).status, 401);
+    await w.call("DELETE", path, { auth: other });
+    assertEquals((await read(auth)).status, 200);
+    const replacement = "AcornGoal " + (await issue()).body.token;
+    assertEquals((await read(auth)).status, 401);
+    const get = w.deps.blobs.get.bind(w.deps.blobs);
+    w.deps.blobs.get = () => Promise.reject(new Error("simulated storage outage"));
+    const outage = (await w.call("GET", preview, { auth: parent })).body.games[0];
+    assertEquals(outage.preview, null);
+    assert(outage.expires_at);
+    assertEquals((await w.call("DELETE", path, { auth: parent })).status, 200);
+    assertEquals((await read(replacement)).status, 401);
+    const duringSync = "AcornGoal " + (await issue()).body.token;
+    w.deps.blobs.get = async (key) => {
+      w.deps.blobs.get = get;
+      await w.call("DELETE", path, { auth: parent });
+      return await get(key);
+    };
+    assertEquals((await read(duringSync)).status, 401, "revocation during storage reads suppresses the response");
+    const demoted = "AcornGoal " + (await issue()).body.token;
+    await w.deps.sql`update adults set role = 'viewer' where user_id = ${A}`;
+    assertEquals((await issue()).status, 403);
+    assertEquals((await read(demoted)).status, 401);
+    await w.deps.sql`update adults set role = 'owner' where user_id = ${A}`;
+    assertEquals((await read(demoted)).status, 401);
+    const expiring = "AcornGoal " + (await issue()).body.token;
+    w.clock.ms += 7 * 86400_000;
+    assertEquals((await read(expiring)).status, 401);
+    const unlinked = "AcornGoal " + (await issue()).body.token;
+    for (const child of [null, bear]) {
+      await w.call("PUT", "/devices/" + DEV + "/profiles", { auth: dev, body: { profiles: [{ profile: P1, child }] } });
+      assertEquals((await read(unlinked)).status, 401);
+    }
+    const removed = "AcornGoal " + (await issue()).body.token;
+    assertEquals((await w.call("DELETE", "/devices/" + DEV, { auth: parent })).status, 200);
+    assertEquals((await read(removed)).status, 401);
+    assertEquals((await w.deps.sql`select * from acorn_private.goal_access`).length, 0);
+  } finally {
+    await w.close();
+  }
+});
+
+Deno.test("daily activity stays with the selected game and recognizes the new arithmetic skills", async () => {
+  const w = await world();
+  try {
+    const { parent, bear, dev, now } = await setup(w);
+    await w.call("PATCH", "/family/me", { auth: parent, body: { tz: "UTC" } });
+    const nextDev = "d_1234567890123456";
+    const second = await pairedDevice(w, parent, nextDev, "acorn-phonics");
+    const link = { profiles: [{ profile: P1, child: bear }] };
+    assertEquals((await w.call("PUT", "/devices/" + nextDev + "/profiles", { auth: second, body: link })).status, 200);
+    const math = sampleLines().slice(-3).flatMap((l, i) => Array.from({ length: i + 1 }, () => l));
+    const events = math.map((l, i) => JSON.stringify({ ...l, seq: 9 + i, t: now - 20 + i, right: false, pick: 1 }));
+    const upload = await w.call("PUT", "/events/acorn-math/" + DEV + "/9-14", {
+      auth: dev, raw: new TextEncoder().encode(events.join("\n")),
+    });
+    assertEquals(upload.status, 201, JSON.stringify(upload.body));
+    const reports = (await w.call("GET", "/children/" + bear + "/report", { auth: parent })).body.games;
+    const mathSkills = reports.find((g: any) => g.game === "acorn-math").by_skill;
+    for (const skill of ["multiply.within24", "missing_factor.within24", "divide.within24"]) {
+      assert(mathSkills.some((s: any) => s.skill === skill && s.label !== skill));
+    }
+    const grant = async (game: string) => {
+      const res = await w.call("POST", "/children/" + bear + "/games/" + game + "/agent-access",
+        { auth: parent, body: { approve: true } });
+      assertEquals(res.status, 201);
+      return "AcornGoal " + res.body.token;
+    };
+    const firstKey = await grant("acorn-math");
+    const otherKey = await grant("acorn-phonics");
+    const goal = (auth: string) => w.call("GET", "/agent/goal", { auth });
+    assert((await goal(firstKey)).body.reason.includes("Divide equally"));
+    const other = (await goal(otherKey)).body;
+    assertEquals(other.product, "acorn-phonics");
+    assertEquals(other.last_save_sync, null);
+    assertEquals(other.status, "practice");
+    await w.call("DELETE", "/devices/" + DEV, { auth: parent });
+    assertEquals((await goal(firstKey)).status, 401);
+    assertEquals((await goal(otherKey)).body, other);
+    await w.call("DELETE", "/children/" + bear, { auth: parent });
+    assertEquals((await goal(otherKey)).status, 401);
+  } finally {
+    await w.close();
+  }
 });

@@ -1,0 +1,29 @@
+{
+  "v": 2,
+  "game": "acorn-math",
+  "name": "Berry buddies",
+  "sprites": [
+    {
+      "kind": "enemy",
+      "target": "blorp",
+      "display_name": "Pip the Berry",
+      "sounds": {
+        "appear": [{"hz": 392, "ms": 115}, {"hz": 523, "ms": 110}, {"hz": 784, "ms": 180}],
+        "attack": [{"hz": 494, "ms": 70}, {"hz": 247, "ms": 120}],
+        "hit": [{"hz": 196, "ms": 100}],
+        "defeat": [{"hz": 523, "ms": 100}, {"hz": 392, "ms": 120}, {"hz": 330, "ms": 150}]
+      }
+    },
+    {
+      "kind": "enemy",
+      "target": "craggy",
+      "display_name": "Sprout the Lime",
+      "sounds": {
+        "appear": [{"hz": 330, "ms": 120}, {"hz": 440, "ms": 120}, {"hz": 659, "ms": 200}],
+        "attack": [{"hz": 349, "ms": 95}, {"hz": 220, "ms": 125}],
+        "hit": [{"hz": 165, "ms": 115}],
+        "defeat": [{"hz": 440, "ms": 100}, {"hz": 349, "ms": 140}, {"hz": 262, "ms": 160}]
+      }
+    }
+  ]
+}

@@ -1,10 +1,12 @@
-# Parent web app
+# Acorn Grown-ups
 
 Plain HTML and JavaScript, no build step (parent app plan v2, thread 5).
 
+**Today** groups practice goals by linked game. Owners can enable read-only MCP access per child and game. In **Controls**, a separate creator invitation allows one proposed content pack with pixel art, enemy names and sound effects for a specific Arithmetic installation. See [agent setup](../docs/parent-agent.md) and the [game handoff](../docs/game-handoff.md).
+
 - `index.html` + `app.js`: sign in (Google, or an emailed link or the code in that email), make the family, add and edit children, add a tablet with its
   pairing code (or the QR link `#pair/<code>`), rename or remove tablets,
-  each child's report (time played, right and slow sums, levels and worlds
+  each child's report (time played, correct answers and questions to review, levels and worlds
   done, sessions, latest answers; one section per game), a printable
   homeschool record for any dates (print or save as PDF), the child's
   controls (only what the game's manifest offers, such as time limits), the
@@ -22,7 +24,7 @@ Plain HTML and JavaScript, no build step (parent app plan v2, thread 5).
   looks; `bolt_red` and `bolt_green` are Bolt repainted the way the game's
   `game/ui/look.gd` does it.
 - `config.js`: the Supabase address, its publishable key (public) and the
-  /v1 base. This checkout targets Acorn Arithmetic in Oregon. The browser imports this public configuration directly.
+  /v1 base. The shared family service uses the existing Oregon project. The browser imports this public configuration directly.
 
 Hosted on GitHub Pages from the repository root (`.nojekyll` there), at
 `https://omegasyrus.github.io/Acorn-Backend/web/`. Play records come from

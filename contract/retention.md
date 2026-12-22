@@ -7,9 +7,11 @@ job (`POST /v1/admin/retention`, daily) does the deleting.
 ## Collected
 
 Parent email and sign-in ids; child nickname, optional birth year, a picture
-chosen from the game's set; random device and profile ids; play events;
-saves. Never collected: real names, birthdays, photos, voice, location,
-contacts, advertising ids. No ads, no third-party analytics.
+chosen from the game's set, random device and profile ids, play events and
+saves. Optional agent features store scoped token hashes and private packs containing pixel art, fictional enemy names and short sound effects.
+Keep personal details out of names, prompts, artwork and sounds. Use original effects without voices or recordings of children.
+The service does not request real names, birthdays, photos, voice, location,
+contacts or advertising ids. No ads or third-party analytics.
 
 ## Kept
 
@@ -19,6 +21,10 @@ contacts, advertising ids. No ads, no third-party analytics.
 | Daily rollups | as long as the raw events they came from | rebuilt or deleted with them |
 | Snapshots | the latest per device per child per game | replaced on each upload; deleted with the child |
 | Settings | while the child exists | deleted with the child |
+| Optional goal token hash | seven days or earlier revocation | deleted |
+| Optional art invitation hash | 24 hours or one submission | cleared |
+| Proposed content pack | seven days or until reviewed | discarded or approved |
+| Approved content pack | until replaced, restored, unlinked, re-paired or authorizing owner removed or demoted | deleted |
 | Manifests | for good | no child data in them |
 | Consent records | as long as the family exists, plus what the law asks after | |
 | A family with no activity for 24 months | | an email warning, 30 days, then deleted |
@@ -40,6 +46,6 @@ profile's save; removing a profile clears its save file.
   and play on unpaired.
 - Export is one JSON document (`family.export`): the family, adults,
   children, devices and their profiles, settings, consent records, every
-  snapshot and every event line as stored.
+  snapshot and every event line as stored. The owner export includes current approved and pending packs, including audio. Credentials and token hashes are excluded.
 - Deleting a child removes their lines from event batches they shared with
   a brother or sister; the other child's lines stay.

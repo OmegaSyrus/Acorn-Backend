@@ -116,3 +116,25 @@ Deno.test("viewers read but don't pair or change", async () => {
     await w.close();
   }
 });
+
+Deno.test("concurrent pairing approvals and token polls succeed once, delayed polls expire", async () => {
+  const w = await world();
+  try {
+    const a = await parentWithFamily(w, A);
+    const b = await parentWithFamily(w, B);
+    const start = () => w.call("POST", "/devices/pair/start", { body: { game: "acorn-math", dev: "d_0000000000000001" } });
+    const first = (await start()).body;
+    const approve = (auth: string, code: string) => w.call("POST", "/devices/pair/approve", { auth, body: { code } });
+    const poll = (id: string) => w.call("GET", "/devices/pair/poll?pair_id=" + id);
+    const approvals = await Promise.all([approve(a, first.code), approve(b, first.code)]);
+    assertEquals(approvals.map(r => r.status).sort(), [200, 404]);
+    const polls = await Promise.all([poll(first.pair_id), poll(first.pair_id)]);
+    assertEquals(polls.map(r => r.status).sort(), [200, 404]);
+    const next = (await start()).body;
+    assertEquals((await approve(approvals[0].status === 200 ? a : b, next.code)).status, 200);
+    w.clock.ms += 600_000;
+    assertEquals((await poll(next.pair_id)).body, { state: "expired" });
+  } finally {
+    await w.close();
+  }
+});

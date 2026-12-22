@@ -14,6 +14,8 @@ Implementation: `supabase/functions/_shared/api.ts` in Acorn-Backend.
 | Caller | Header |
 | --- | --- |
 | Parent web app | `Authorization: Bearer <Supabase Auth access token>` (email link or Google) |
+| Goal MCP | `Authorization: AcornGoal <key>` for one child and game |
+| Content creator MCP | `Authorization: AcornArt <key>` for one proposal |
 | Game on a device | `Authorization: Device <token>` from pairing |
 | Game build (CI) | `Authorization: Publisher <key>` to publish a manifest |
 | Scheduled job | `Authorization: Cron <key>` |
@@ -46,8 +48,16 @@ PUT    /v1/devices/{dev}/profiles      {profiles: [...]}        the device itsel
 PUT    /v1/events/{game}/{dev}/{first_seq}-{last_seq}           the device itself
 GET    /v1/children/{child}/games/{game}/records?days=&limit=   parent: the child's play log lines
 GET    /v1/children/{child}/report?days= | ?from=&to=           parent: the child's report, one section per game
+GET    /v1/children/{child}/goals                               parent preview of daily and weekly suggestions
+POST   /v1/children/{child}/games/{game}/agent-access           owner approves one read-only key with {"approve":true}
+DELETE /v1/children/{child}/games/{game}/agent-access           owner revokes that key
+GET    /v1/agent/goal                                          AcornGoal key only, no parameters, one summary
+POST   /v1/agent/art-pack                                      AcornArt only, one proposal
+GET    /v1/children/{child}/games/{game}/devices/{dev}/art-pack owner review
+POST   /v1/children/{child}/games/{game}/devices/{dev}/art-pack owner action
+GET    /v1/children/{child}/games/{game}/art-pack               linked game installation only
 GET    /v1/family/me                                            parent: my weekly email setting, the family's time zone
-PATCH  /v1/family/me                   {weekly_email?, tz?}     parent
+PATCH  /v1/family/me                   {weekly_email?, tz?}     parent, owner only for family time zone
 GET    /v1/family/weekly-email                                  parent: this week's email, to look at
 POST   /v1/family/weekly-email/test                             parent: send it to me now (one per 10 minutes)
 GET    /v1/children/{child}/games/{game}/snapshots              device or parent of the family
@@ -109,6 +119,35 @@ approves the pairing.
    `children`; a profile that mapped to it keeps its row with `child: null`.
    Only the device itself may call it (`403` for any other device, `410` once
    a parent removed it).
+
+Each game uses its own installation ID. Pairing again rotates credentials and stops agent sharing. A family transfer after removal starts with an empty profile map. Settings and snapshots require a non-guest profile linked to this child on the requesting installation of this game. Upload snapshots under the linked profile ID. Parents in the child's family retain read access.
+
+## Optional agent access
+
+The goals response contains `games` with `game`, `title`, `preview` and owner-only expiry. The six preview fields are `product`, `status`, `goal`, `reason`, `weekly` and `last_save_sync` (Unix seconds or null). Owner approval returns a token once and an ISO expiry seven days later. Replacing or deleting the grant invalidates the previous token. The goal endpoint accepts no selection parameters.
+
+An owner reads `{active, pending, expires_at}` on the installation's art management route. Each non-null pack entry is `{id, pack}`. POST operations use the same path.
+
+| Request body | Result |
+| --- | --- |
+| `{"action":"invite","approve":true}` | One 24-hour creator token, shown once |
+| `{"action":"cancel"}` | Revoke invitation and discard pending content |
+| `{"action":"approve","approve":true,"id":"<pending id>"}` | Replace approved content with that reviewed proposal. Include `"reviewed_content":true` for v2. |
+| `{"action":"restore","id":"<active id>"}` | Clear approved content and any invitation or proposal |
+
+The agent route accepts a v1 image pack up to 49,152 bytes. The exact fields are `v` (1), `game` (`acorn-math`), `name` (1–40 ASCII characters starting with a letter or digit, then letters, digits, spaces, apostrophes, periods, underscores or hyphens) and `sprites` (1–8 distinct slots). Each sprite has only `kind` (enemy, weapon or character), an allowlisted `target` ID, a `palette` of 1–15 #RRGGBB colours and square `rows` of 8–64 lowercase hex digits per side, top to bottom. Zero is transparent. Digits 1 through f are one-based palette indices. At least one pixel must be visible. No paths, URLs, scripts, stats or entitlement changes. A valid submission consumes the key and returns `201 {"submitted":true}`. A pending pack expires after seven days.
+
+**Content packs (v2)** use the same routes, credentials, game ID and top-level keys with `v: 2`. The maximum body is 393,216 bytes. Weapon and character slots keep the v1 format. An enemy needs `kind`, `target` and at least one of the following changes.
+
+| Fields | Meaning |
+| --- | --- |
+| `palette` and `rows` together | Same rules as v1 |
+| `display_name` | 1–24 Unicode code points, starting with a letter or number. Subsequent characters can also include combining marks, spaces, apostrophes, hyphens and exclamation marks. No trailing space or markup. |
+| `sounds` | Nonempty object. Allowed keys are `appear`, `attack`, `hit` and `defeat`. Values are canonical padded base64 strings of raw, headerless, signed 16-bit little-endian mono PCM at 16,000 Hz. Each cue contains 800–32,000 samples. Maximum total 128,000 samples per pack. |
+
+MCP can [render tone sequences locally](../tools/agent/sounds.js). Only encoded PCM reaches this route. Render each cue once at quarter amplitude, respecting in-game mute settings. Unspecified parts use the original game content. Preserve target IDs in saves, events and game logic. Approval of v2 additionally requires `"reviewed_content":true` from a client that can preview names, sounds and images. Older clients cannot approve v2 through their existing approval flow.
+
+The device endpoint returns only `{"active":null}` for shipped content or `{"active":{"id":"<opaque id>","pack":{...}}}` for approved content. A different installation of the same game has its own selection. Clear the cache on account, child or pairing changes. Revalidate the entire pack before applying it.
 
 ## Events
 

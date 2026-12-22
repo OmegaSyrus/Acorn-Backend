@@ -26,14 +26,13 @@ jobs:
           deno-version: v2.3.3
       - name: Contract samples
         run: python3 -I tools/check_contract.py
-      - name: Type check and generated contract
-        run: deno task check
-      - name: Row-level security
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install local parent test dependencies
         run: |
-          DB=postgresql://postgres:postgres@localhost:5432
-          psql $DB -c "create database rls"
-          for f in tests/sql/supabase_shim.sql supabase/migrations/*.sql tests/sql/rls_test.sql; do
-            psql "$DB/rls" -v ON_ERROR_STOP=1 -q -f "$f"
-          done
-      - name: API tests
-        run: deno task test
+          npm --prefix tools/agent ci --ignore-scripts
+          npm --prefix tests/parent ci --ignore-scripts
+          node tests/parent/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - name: Parent battery (free, including types, API, SQL policies and MCP)
+        run: deno task parent

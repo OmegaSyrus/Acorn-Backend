@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "acorn.save.v2",
-  "title": "Acorn Mathematics save, version 2 (user://profile_<profile>.json)",
+  "title": "Acorn Math: Arithmetic save, version 2 (user://profile_<profile>.json)",
   "description": "One save per profile on the device, written after every task. Version 1 (no schema field, profile \"1\", one file user://profile_1.json) upgrades on read in SaveData.from_text. The server never reads inside it; the game merges snapshots on restore.",
   "type": "object",
   "required": ["schema", "version", "game", "profile", "stickers", "gems", "gem_counts", "marks", "stars", "currencies", "owned", "hero", "dice"],

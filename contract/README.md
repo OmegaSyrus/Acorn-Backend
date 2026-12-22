@@ -8,8 +8,8 @@ filed per child per game, latest change wins for settings, no end-to-end
 encryption, no remote Level or world unlock.
 
 This folder in OmegaSyrus/Acorn-Backend is the source of truth. Each game
-keeps a copy (Acorn Mathematics: `docs/contract/`) that its own tests read;
-a contract change lands here first, then is copied into the games.
+keeps a copy for its tests. Acorn Math: Arithmetic uses `docs/contract/`.
+Contract changes land here first and are then copied into the games.
 
 | Path | What it is |
 | --- | --- |
@@ -18,7 +18,7 @@ a contract change lands here first, then is copied into the games.
 | `skills.json` | The shared skill list. Every answer names one skill id from it |
 | `api-v1.md` | The `/v1` API the games call |
 | `retention.md` | What is kept, for how long, and how delete and export work |
-| `games/acorn-math/` | What only Acorn Mathematics defines: its save format inside a snapshot |
+| `games/acorn-math/` | What only Acorn Math: Arithmetic defines: its save format inside a snapshot |
 
 ## Documents
 
@@ -30,7 +30,7 @@ a contract change lands here first, then is copied into the games.
 | `family.snapshot` | 1 | uploaded per device per child per game | the game |
 | `family.settings` | 1 | the server, one per child per game | parent app and game |
 | `family.manifest` | 1 | the server, one per game version code | the game's build |
-| `acorn.save` | 2 | `user://profile_<profile id>.json`, inside a snapshot | Acorn Mathematics |
+| `acorn.save` | 2 | `user://profile_<profile id>.json`, inside a snapshot | Acorn Math: Arithmetic |
 
 Every document except an event line carries `"schema"` and `"v"`. An event
 line carries `"v"` only, to keep lines short; its schema is implied by the

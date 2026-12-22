@@ -33,16 +33,26 @@ game repository.
 - Export everything as JSON; delete a child or the whole family, storage
   included; retention deletes event batches 24 months after a child's last
   play and idle families after a warning.
-- Reports per child with one section per game: time played, right and slow
-  sums, levels finished, worlds complete, sessions. The parent app shows them,
+- Reports per child with one section per game: time played, correct answers and
+  questions to review, levels finished, worlds complete, sessions. The parent app shows them,
   prints them as a homeschool record, and a weekly email sends them (once a
   mail account is set up, see `docs/deploy.md`).
 - Controls are only what each game's manifest offers (time limits).
 - No remote Level or world unlock: parents don't move children through a game.
 
+## Acorn Grown-ups
+
+One family account covers every Acorn game. The first game is **Acorn Math: Arithmetic** (launcher **Acorn Math**, permanent ID `acorn-math`).
+
+See [parent-authorized MCP access](docs/parent-agent.md) for Today, the separate art creator, local setup and release checks. The [game handoff](docs/game-handoff.md) covers save restore, approved asset downloads and purchase separation.
+
 ## Running the tests
 
-Needs Postgres 15+ and Deno 2.
+Use PostgreSQL 15+, Deno 2.3.3 (the CI version), Python 3 and Node 22.12+.
+
+Start with the [Acorn Grown-ups test battery](docs/parent-battery.md). After setup, `deno task parent` covers the API, database policies, MCP and the browser flow for free. The guide also covers desktop Godot rendering, saved-sheet replay and the separate `deno task parent:paid` generation check.
+
+For individual checks, use the commands below.
 
 ```sh
 python3 -I tools/check_contract.py                     # contract samples
@@ -50,10 +60,12 @@ deno task check                                        # types + generated contr
 createdb rls && for f in tests/sql/supabase_shim.sql supabase/migrations/*.sql tests/sql/rls_test.sql; do
   psql -d rls -v ON_ERROR_STOP=1 -q -f "$f"; done       # row-level security
 TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432 deno task test   # API
+npm --prefix tools/agent ci --ignore-scripts
+npm --prefix tools/agent test                          # local stdio connectors
 ```
 
 The API tests make a fresh database per test from `tests/sql/supabase_shim.sql`
 (the bits of Supabase the migrations expect) and every migration.
 
 After changing anything in `contract/schemas/`, run `deno task contract` and
-copy `contract/` into each game (Acorn Mathematics keeps it at `docs/contract/`).
+copy `contract/` into each game (Acorn Math: Arithmetic keeps it at `docs/contract/`).

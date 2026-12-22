@@ -3,3 +3,4 @@ supabase/.branches/
 .env
 .env.*
 node_modules/
+tests/parent/results/
