@@ -29,20 +29,56 @@ function soundBytes(value) {
   }
 }
 
+// v3: an enemy's own attack effect. "shot" frames are drawn facing right and
+// only used by an enemy that throws its attack; "impact" plays at 12 fps
+// where the blow lands. Every frame of a part is the same square size.
+export const effectParts = { shot: { min: 1, max: 4, lo: 8, hi: 32 }, impact: { min: 2, max: 8, lo: 16, hi: 64 } };
+
+function effectError(effect) {
+  const parts = Object.keys(effect ?? {}).filter(k => k !== "palette");
+  if (!effect || typeof effect !== "object" || Array.isArray(effect) || !Object.hasOwn(effect, "palette") ||
+      !parts.length || !parts.every(k => Object.hasOwn(effectParts, k))) {
+    return "An effect needs a palette and a shot or impact.";
+  }
+  const { palette } = effect;
+  if (!Array.isArray(palette) || !palette.length || palette.length > 15 ||
+      !palette.every(c => typeof c === "string" && /^#[a-fA-F0-9]{6}$/.test(c))) return "Use 1 to 15 RGB hex colours.";
+  for (const part of parts) {
+    const { min, max, lo, hi } = effectParts[part];
+    const frames = effect[part];
+    if (!Array.isArray(frames) || frames.length < min || frames.length > max) {
+      return `Use ${min} to ${max} ${part} frames.`;
+    }
+    const size = frames[0]?.length;
+    let seen = false;
+    for (const rows of frames) {
+      if (!Array.isArray(rows) || rows.length !== size || size < lo || size > hi ||
+          !rows.every(r => typeof r === "string" && r.length === size && /^[0-9a-f]+$/.test(r) &&
+            [...r].every(i => parseInt(i, 16) <= palette.length))) {
+        return `Each ${part} frame is a square of ${lo} to ${hi} pixels, the same size in every frame.`;
+      }
+      seen ||= rows.some(r => /[^0]/.test(r));
+    }
+    if (!seen) return `The ${part} frames are empty.`;
+  }
+  return null;
+}
+
 export function artError(pack) {
-  if (!exact(pack, ["v", "game", "name", "sprites"]) || ![1, 2].includes(pack.v) || pack.game !== "acorn-math" ||
+  if (!exact(pack, ["v", "game", "name", "sprites"]) || ![1, 2, 3].includes(pack.v) || pack.game !== "acorn-math" ||
       typeof pack.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9 '._-]{0,39}$/.test(pack.name) ||
       !Array.isArray(pack.sprites) || !pack.sprites.length || pack.sprites.length > 8) {
-    return "Expected an Arithmetic v1 or v2 pack with a short name and 1 to 8 slots.";
+    return "Expected an Arithmetic v1, v2 or v3 pack with a short name and 1 to 8 slots.";
   }
   const seen = new Set();
   let total = 0;
   for (const sprite of pack.sprites) {
-    const enemy = pack.v === 2 && sprite?.kind === "enemy";
+    const enemy = pack.v >= 2 && sprite?.kind === "enemy";
     const fields = ["kind", "target"];
     if (!enemy || Object.hasOwn(sprite, "palette") || Object.hasOwn(sprite, "rows")) fields.push("palette", "rows");
     if (enemy && Object.hasOwn(sprite, "display_name")) fields.push("display_name");
     if (enemy && Object.hasOwn(sprite, "sounds")) fields.push("sounds");
+    if (enemy && pack.v === 3 && Object.hasOwn(sprite, "effect")) fields.push("effect");
     if (fields.length === 2 || !exact(sprite, fields)) return "Unexpected or empty content slot.";
     const { kind, target, palette, rows } = sprite;
     if (typeof kind !== "string" || !Object.hasOwn(slots, kind) || !slots[kind].includes(target) ||
@@ -51,6 +87,10 @@ export function artError(pack) {
     if (fields.includes("display_name") && (typeof sprite.display_name !== "string" ||
         !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} '’!-]{0,23}$/u.test(sprite.display_name) ||
         sprite.display_name.trim() !== sprite.display_name)) return "Use a plain enemy name of 1 to 24 characters.";
+    if (fields.includes("effect")) {
+      const problem = effectError(sprite.effect);
+      if (problem) return problem;
+    }
     if (fields.includes("sounds")) {
       const sounds = sprite.sounds;
       if (!sounds || typeof sounds !== "object" || Array.isArray(sounds) || !Object.keys(sounds).length) {

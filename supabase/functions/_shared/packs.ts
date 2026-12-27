@@ -68,7 +68,7 @@ export async function managePack(
     need(b.action === "restore" || (apply && b.approve === true), "choose approve or restore");
     const reviewed = apply ? pending : active;
     if (!reviewed || reviewed.id !== b.id) throw new ApiError("conflict", "refresh and review the current pack");
-    if (apply && reviewed.pack.v === 2) need(b.reviewed_content === true, "review names, sounds and images in the updated app");
+    if (apply && reviewed.pack.v >= 2) need(b.reviewed_content === true, "review names, sounds, images and effects in the updated app");
     if (apply && artError(reviewed.pack)) throw new ApiError("conflict", "this pack is no longer supported");
     await tx`update acorn_private.art_packs set active = ${apply ? tx.json(reviewed) : null},
       pending = null, pending_until = null, token_hash = null, expires_at = null, owner_id = ${owner.userId}

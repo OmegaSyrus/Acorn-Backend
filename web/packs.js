@@ -28,13 +28,34 @@ function soundPreview(encoded) {
 
 const cues = { appear: "Appears", attack: "Attacks", hit: "Takes a hit", defeat: "Defeated" };
 
+// An enemy's own attack effect plays on a loop at the game's 12 fps, with a
+// short rest, until the panel is closed or replaced.
+function effectLoop(canvas, frames, palette) {
+  const ctx = canvas.getContext("2d");
+  let i = 0;
+  const step = () => {
+    if (!canvas.isConnected) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const rows = frames[i % frames.length];
+    rows.forEach((row, y) => [...row].forEach((index, x) => {
+      if (index === "0") return;
+      ctx.fillStyle = palette[parseInt(index, 16) - 1];
+      ctx.fillRect(x, y, 1, 1);
+    }));
+    i = (i + 1) % (frames.length + 4);
+    setTimeout(step, i >= frames.length ? 250 : 1000 / 12);
+  };
+  step();
+}
+
 function preview(element, entry, esc) {
   const { name, sprites } = entry.pack;
   element.innerHTML = `<b>${esc(name)}</b><div class="art-grid">${sprites.map(s =>
     `<figure>${s.rows ? "<canvas></canvas>" : "<span>Original image</span>"}
       <figcaption>${esc(s.kind)} · ${esc(s.target)}</figcaption>
       ${s.display_name ? `<strong data-name>${esc(s.display_name)}</strong>` : ""}
-      ${s.sounds ? '<div class="cue-list"></div>' : ""}</figure>`).join("")}</div>`;
+      ${s.sounds ? '<div class="cue-list"></div>' : ""}
+      ${s.effect ? '<div class="effect-list"></div>' : ""}</figure>`).join("")}</div>`;
   element.querySelectorAll("figure").forEach((figure, i) => {
     const sprite = sprites[i];
     for (const [event, label] of Object.entries(cues)) {
@@ -67,7 +88,17 @@ function preview(element, entry, esc) {
       };
       figure.querySelector(".cue-list").append(play, audio);
     }
-    const canvas = figure.querySelector("canvas");
+    for (const part of ["shot", "impact"]) {
+      const frames = sprite.effect?.[part];
+      if (!frames) continue;
+      const box = document.createElement("canvas");
+      box.dataset.effect = part;
+      box.title = (part === "shot" ? "Attack shot" : "Attack hit") + " · " + (sprite.display_name ?? sprite.target);
+      box.width = box.height = frames[0].length;
+      figure.querySelector(".effect-list").append(box);
+      effectLoop(box, frames, sprite.effect.palette);
+    }
+    const canvas = figure.querySelector("canvas:not([data-effect])");
     if (!canvas) return;
     const { rows, palette } = sprites[i];
     canvas.width = canvas.height = rows.length;
@@ -107,7 +138,7 @@ export function artControls(box, child, tablet, { api, esc, when }) {
           ${button("restore", "Restore original content", "danger")}` : "<p>Original content selected.</p>"}
         ${pending ? `<h3>Awaiting your review</h3><div data-pending></div>
           <p>Approval replaces the whole pack on the next sync. Anything left out returns to its original version.</p>
-          ${pending.pack.v === 2 ? '<label class="review-content"><input type="checkbox" data-reviewed> I reviewed the names, sounds and images for this child.</label>' : ""}
+          ${pending.pack.v >= 2 ? '<label class="review-content"><input type="checkbox" data-reviewed> I reviewed the names, sounds, images and attack effects for this child.</label>' : ""}
           ${button("approve", "Approve for download", "")} ${button("cancel", "Reject pack")}`
         : expires_at ? `<p>One submission allowed until ${esc(when(expires_at))}.</p>
           ${token ? `<label>Store this one-time key as <code>ACORN_ART_TOKEN</code> in the local creator’s secret settings. Keep it out of chat.
