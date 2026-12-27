@@ -30,6 +30,26 @@ Deno.test("content v2 accepts independent name and sound changes and rejects uns
   assert(artError({ ...pack, v: 2, sprites: [{ ...enemy, sounds }, { ...enemy, target: "craggy", sounds: { hit: clip } }] }));
 });
 
+Deno.test("content v3 lets an enemy bring its own shot and impact frames", () => {
+  const enemy = { kind: "enemy", target: "surtling" };
+  const square = (n: number, fill = "1") => Array.from({ length: n }, (_, y) => (y === n >> 1 ? fill.repeat(n) : "0".repeat(n)));
+  const impact = [square(32), square(32), square(32, "2")];
+  const effect = { palette: ["#ff8031", "#ffe066"], shot: [square(16)], impact };
+  const check = (fields: Record<string, unknown>, v = 3) => artError({ ...pack, v, sprites: [{ ...enemy, ...fields }] });
+  assertEquals(check({ effect }), null);
+  assertEquals(check({ effect: { palette: effect.palette, impact } }), null);
+  assertEquals(check({ display_name: "Ember", effect: { palette: effect.palette, shot: [square(8)] } }), null);
+  assert(check({ effect }, 2));
+  assert(artError({ ...pack, v: 3, sprites: [{ kind: "weapon", target: "sword", effect }] }));
+  for (const bad of [{}, { palette: effect.palette }, { palette: [], impact }, { palette: effect.palette, impact: [square(32)] },
+    { palette: effect.palette, impact: Array(9).fill(square(16)) }, { palette: effect.palette, impact: [square(32), square(16)] },
+    { palette: effect.palette, impact: [square(66), square(66)] }, { palette: effect.palette, shot: [square(40)] },
+    { palette: effect.palette, impact: [square(16, "0"), square(16, "0")] }, { palette: effect.palette, impact: [square(16, "3"), square(16)] },
+    { palette: effect.palette, impact, sparks: impact }, { palette: effect.palette, impact: [square(16, "A"), square(16)] }]) {
+    assert(check({ effect: bad }), JSON.stringify(bad).slice(0, 80));
+  }
+});
+
 Deno.test("owner review is required, installations are isolated, restoring originals clears proposals", async () => {
   const w = await world();
   try {

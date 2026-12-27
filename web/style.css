@@ -77,6 +77,8 @@ th { color: var(--muted); font-weight: 600; }
 .art-grid figure:only-child canvas { max-width: 100%; height: auto; }
 .art-grid figure:only-child .cue-list { grid-column: 2; grid-row: 1 / 4; margin: 0; }
 .art-grid canvas { display: block; background: var(--soft); width: 128px; height: 128px; image-rendering: pixelated; border-radius: 8px; }
+.art-grid .effect-list { display: flex; gap: 6px; margin-top: 6px; }
+.art-grid .effect-list canvas { width: 61px; height: 61px; background: #2a2230; }
 .goal-text { background: var(--soft); padding: 14px; border-radius: 10px; }
 .goal-text h3 { margin: 0 0 4px; }
 .goal-text p { margin: 0; }

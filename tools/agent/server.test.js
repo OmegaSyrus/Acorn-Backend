@@ -76,12 +76,19 @@ test("creator can submit art for review without selecting a destination or appro
     assert((await cue([{ hz: 9000, ms: 50 }])).isError);
     assert((await cue("https://example.invalid")).isError);
     assert((await submit({ ...content, sprites: [{ ...enemy, display_name: "<img>" }] })).isError);
+    const effect = JSON.parse(readFileSync(new URL("./effect.example.json", import.meta.url)));
+    assert((await submit({ ...effect, v: 2 })).isError);
+    const big = { ...effect.sprites[0], effect: { ...effect.sprites[0].effect, shot: [Array(40).fill("1".repeat(40))] } };
+    assert((await submit({ ...effect, sprites: [big] })).isError);
+    assert(JSON.parse(slots.content[0].text).enemies_that_throw.includes("surtling"));
     const result = await submit(pack);
     assert(!result.isError);
     assert(!JSON.stringify(result).includes(token));
     assert.deepEqual(requests, [["POST", "/v1/agent/art-pack", "AcornArt " + token, pack]]);
     assert((await submit(content)).isError); // Mock invitation already used.
     assert.deepEqual(requests[1][3], renderCues(content));
+    assert((await submit(effect)).isError); // Valid, but the invitation is used.
+    assert.deepEqual(requests[2][3], effect);
     assert((await submit(pack)).isError);
   } finally {
     await client.close();
